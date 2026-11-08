@@ -102,10 +102,10 @@ def test_generated_result_distinguishes_registered_and_default_scores(fake_llm, 
 
 
 def test_generated_result_marks_score_source_only_at_default_score(fake_llm, monkeypatch):
-    monkeypatch.setattr(score_fetch_mod, "load_scores", lambda: {"a": 3, "b": 5})
+    monkeypatch.setattr(score_fetch_mod, "load_scores", lambda: {"a": 3, "b": 5, "c": 4, "d": 4})
 
     at = _app()
-    _generate(at, "a b")
+    _generate(at, "a b c d")
 
     rendered = at.chat_message[-1].markdown[0].value
     assert "a(3 · 등록)" in rendered

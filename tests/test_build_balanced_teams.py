@@ -1,4 +1,5 @@
 import app.utils.build_balanced_teams as balanced_teams_module
+import pytest
 from app.utils.build_balanced_teams import _score_distribution_key, build_balanced_teams
 from app.utils.validate_team_result import validate_team_result
 
@@ -124,7 +125,7 @@ def test_raises_when_constraints_make_balanced_split_impossible():
         raise AssertionError("Expected impossible constraints to raise ValueError")
 
 
-def test_crowded_score_tier_tolerates_uneven_headcount():
+def test_cumulative_distribution_keeps_lower_tiers_even_too():
     scores = {f"m{index}": 3 for index in range(6)}
     scores.update({"high1": 7, "high2": 7})
     even = _score_distribution_key(
@@ -133,7 +134,7 @@ def test_crowded_score_tier_tolerates_uneven_headcount():
     uneven = _score_distribution_key(
         ["m0", "m1", "m2", "m3", "high1"], ["m4", "m5", "high2"], scores
     )
-    assert even == uneven, "6명이 몰린 점수대는 3:3과 4:2를 동등하게 취급해야 한다"
+    assert even < uneven, "누적 인원 차이가 커지면 낮은 점수대도 더 나쁜 분배다"
 
     tier_split = _score_distribution_key(
         ["m0", "m1", "m2", "high1", "high2"], ["m3", "m4", "m5"], scores
@@ -141,7 +142,7 @@ def test_crowded_score_tier_tolerates_uneven_headcount():
     assert tier_split > even, "2명뿐인 점수대는 여전히 1:1로 갈려야 한다"
 
 
-def test_crowded_tier_allowance_widens_candidates_without_breaking_constraints(
+def test_cumulative_distribution_preserves_diverse_valid_candidates(
     monkeypatch,
 ):
     captured = []
@@ -167,8 +168,8 @@ def test_crowded_tier_allowance_widens_candidates_without_breaking_constraints(
         frozenset(set(candidate.team_a) & three_point_members)
         for candidate in candidates
     }
-    # 3점층을 3:3으로 못박으면 12가지가 상한이었다.
-    assert len(arrangements) > 12
+    assert len(candidates) == 1728
+    assert len(arrangements) == 12
 
     for candidate in candidates:
         assert candidate.score_diff <= 1
@@ -204,3 +205,36 @@ def test_randomly_selects_among_equally_optimal_teams(monkeypatch):
     assert len(selections[0]) > 1
     assert result == selections[0][-1]
     assert result.score_diff == 0
+
+
+def test_six_and_seven_point_counterexample_never_enters_optimal_candidates(monkeypatch):
+    scores = {f"m{i}": score for i, score in enumerate([3,4,4,5,5,5,1,3,4,5,6,7])}
+    captured = []
+
+    def capture(candidates):
+        captured.extend(candidates)
+        return candidates[0]
+
+    monkeypatch.setattr(balanced_teams_module.random, "choice", capture)
+    build_balanced_teams(list(scores), scores, [], [])
+    assert captured
+    for candidate in captured:
+        assert candidate.score_diff == 0
+        assert sum(scores[m] >= 6 for m in candidate.team_a) == 1
+        assert sum(scores[m] >= 6 for m in candidate.team_b) == 1
+
+
+def test_distribution_counts_every_score_at_or_above_each_threshold():
+    scores = {"a": 7, "b": 6, "c": 5, "d": 4, "e": 3, "f": 2}
+    assert _score_distribution_key(["a", "d", "f"], ["b", "c", "e"], scores) == (
+        1, 0, 1, 0, 1, 0
+    )
+
+
+@pytest.mark.parametrize("scores, must", [
+    ({"a": 7, "b": 1, "c": 1, "d": 1}, []),
+    ({"a": 7, "b": 7, "c": 1, "d": 1, "e": 4, "f": 4, "g": 4, "h": 4}, [["a", "b"]]),
+])
+def test_rejects_rosters_without_a_score_and_high_tier_balanced_split(scores, must):
+    with pytest.raises(ValueError, match="유효한 팀 조합을 찾을 수 없습니다"):
+        build_balanced_teams(list(scores), scores, must, [])
