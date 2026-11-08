@@ -135,7 +135,7 @@ def _explain_no_valid_teams(
         )
     reasons.append(
         "묶음·분리 때문 — 묶음·분리 입력을 수정해주세요" if possible_without_groups
-        else "명단의 점수 구성 때문 — 묶음·분리로는 고칠 수 없다"
+        else "명단의 점수 구성 때문 — 묶음·분리로는 고칠 수 없습니다"
     )
     return prefix + "; ".join(reasons)
 
