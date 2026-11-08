@@ -1,6 +1,9 @@
 import app.utils.build_balanced_teams as balanced_teams_module
+import re
+import pytest
 from app.utils.build_balanced_teams import _score_distribution_key, build_balanced_teams
 from app.utils.validate_team_result import validate_team_result
+from app.constants import PLACEHOLDER_MEMBER
 
 _CROWDED_TIER_MEMBERS = [
     "송준호",
@@ -124,7 +127,7 @@ def test_raises_when_constraints_make_balanced_split_impossible():
         raise AssertionError("Expected impossible constraints to raise ValueError")
 
 
-def test_crowded_score_tier_tolerates_uneven_headcount():
+def test_cumulative_distribution_keeps_lower_tiers_even_too():
     scores = {f"m{index}": 3 for index in range(6)}
     scores.update({"high1": 7, "high2": 7})
     even = _score_distribution_key(
@@ -133,7 +136,7 @@ def test_crowded_score_tier_tolerates_uneven_headcount():
     uneven = _score_distribution_key(
         ["m0", "m1", "m2", "m3", "high1"], ["m4", "m5", "high2"], scores
     )
-    assert even == uneven, "6명이 몰린 점수대는 3:3과 4:2를 동등하게 취급해야 한다"
+    assert even < uneven, "누적 인원 차이가 커지면 낮은 점수대도 더 나쁜 분배다"
 
     tier_split = _score_distribution_key(
         ["m0", "m1", "m2", "high1", "high2"], ["m3", "m4", "m5"], scores
@@ -141,7 +144,7 @@ def test_crowded_score_tier_tolerates_uneven_headcount():
     assert tier_split > even, "2명뿐인 점수대는 여전히 1:1로 갈려야 한다"
 
 
-def test_crowded_tier_allowance_widens_candidates_without_breaking_constraints(
+def test_cumulative_distribution_preserves_diverse_valid_candidates(
     monkeypatch,
 ):
     captured = []
@@ -167,8 +170,8 @@ def test_crowded_tier_allowance_widens_candidates_without_breaking_constraints(
         frozenset(set(candidate.team_a) & three_point_members)
         for candidate in candidates
     }
-    # 3점층을 3:3으로 못박으면 12가지가 상한이었다.
-    assert len(arrangements) > 12
+    assert len(candidates) == 1728
+    assert len(arrangements) == 12
 
     for candidate in candidates:
         assert candidate.score_diff <= 1
@@ -204,3 +207,109 @@ def test_randomly_selects_among_equally_optimal_teams(monkeypatch):
     assert len(selections[0]) > 1
     assert result == selections[0][-1]
     assert result.score_diff == 0
+
+
+def test_six_and_seven_point_counterexample_never_enters_optimal_candidates(monkeypatch):
+    scores = {f"m{i}": score for i, score in enumerate([3,4,4,5,5,5,1,3,4,5,6,7])}
+    captured = []
+
+    def capture(candidates):
+        captured.extend(candidates)
+        return candidates[0]
+
+    monkeypatch.setattr(balanced_teams_module.random, "choice", capture)
+    build_balanced_teams(list(scores), scores, [], [])
+    assert captured
+    for candidate in captured:
+        assert candidate.score_diff == 0
+        assert sum(scores[m] >= 6 for m in candidate.team_a) == 1
+        assert sum(scores[m] >= 6 for m in candidate.team_b) == 1
+
+
+def test_distribution_counts_every_score_at_or_above_each_threshold():
+    scores = {"a": 7, "b": 6, "c": 5, "d": 4, "e": 3, "f": 2}
+    assert _score_distribution_key(["a", "d", "f"], ["b", "c", "e"], scores) == (
+        1, 0, 1, 0, 1, 0
+    )
+
+
+@pytest.mark.parametrize("scores, must, cannot, cause, origin", [
+    pytest.param(
+        dict.fromkeys("abcd", 4), [["a", "b", "c"]], [],
+        "묶음·분리·동일 인원 조건만으로도 가능한 조합이 없습니다", None,
+        id="structural-must-link",
+    ),
+    pytest.param(
+        dict.fromkeys("abcd", 4), [], [["a", "b", "c"]],
+        "묶음·분리·동일 인원 조건만으로도 가능한 조합이 없습니다", None,
+        id="structural-cannot-link",
+    ),
+    pytest.param(
+        {"a": 7, "b": 1, "c": 1, "d": 1}, [], [],
+        "총점차 1 이하가 불가능합니다 (가능한 최소 총점차 6점)",
+        "명단의 점수 구성 때문 — 묶음·분리로는 고칠 수 없다",
+        id="score-composition",
+    ),
+    pytest.param(
+        {"a": 7, "b": 1, "c": 1, "d": 1}, [["b", "c"]], [],
+        "총점차 1 이하가 불가능합니다 (가능한 최소 총점차 6점)",
+        "명단의 점수 구성 때문 — 묶음·분리로는 고칠 수 없다",
+        id="score-composition-even-with-groups",
+    ),
+    pytest.param(
+        {"a": 5, "b": 5, "c": 3, "d": 3}, [["a", "b"]], [],
+        "총점차 1 이하가 불가능합니다 (가능한 최소 총점차 4점)",
+        "묶음·분리 때문 — 묶음·분리 입력을 수정해주세요",
+        id="score-must-link",
+    ),
+    pytest.param(
+        {"a": 5, "b": 5, "c": 3, "d": 3}, [], [["a", "c"], ["a", "d"]],
+        "총점차 1 이하가 불가능합니다 (가능한 최소 총점차 4점)",
+        "묶음·분리 때문 — 묶음·분리 입력을 수정해주세요",
+        id="score-cannot-link",
+    ),
+    pytest.param(
+        {"a": 7, "b": 7, "c": 1, "d": 1, "e": 4, "f": 4, "g": 4, "h": 4},
+        [["a", "b"]], [],
+        "6점 이상 인원차 1 이하가 불가능합니다 (가능한 최소 인원차 2명)",
+        "묶음·분리 때문 — 묶음·분리 입력을 수정해주세요",
+        id="high-tier-must-link",
+    ),
+    pytest.param(
+        {**{f"m{i}": s for i, s in enumerate([4,4,5,5,5,5,5,5,6,6,6])}, PLACEHOLDER_MEMBER: 0},
+        [], [],
+        "총점차 ≤1 이면 6점 이상 차 최소 3명 · 6점 이상 ≤1 이면 총점차 최소 2점",
+        "명단의 점수 구성 때문 — 묶음·분리로는 고칠 수 없다",
+        id="joint-real-shared-234",
+    ),
+    pytest.param(
+        {"a": 7, "b": 7, "c": 1, "d": 1, "e": 4, "f": 4, "g": 4, "h": 4},
+        [["a", "c", "d"]], [],
+        "총점차 ≤1 이면 6점 이상 차 최소 2명 · 6점 이상 ≤1 이면 총점차 최소 6점",
+        "묶음·분리 때문 — 묶음·분리 입력을 수정해주세요",
+        id="joint-must-link",
+    ),
+])
+def test_rejects_rosters_without_a_score_and_high_tier_balanced_split(
+    scores, must, cannot, cause, origin
+):
+    with pytest.raises(ValueError, match=re.escape(cause)) as error:
+        build_balanced_teams(list(scores), scores, must, cannot)
+    message = str(error.value)
+    assert message.startswith("유효한 팀 조합을 찾을 수 없습니다")
+    assert not message.endswith(".")
+    if origin is not None:
+        assert origin in message
+
+
+def test_success_does_not_enumerate_again_to_diagnose_failures(monkeypatch):
+    validations = []
+
+    def validate(*args, **kwargs):
+        validations.append(1)
+        return validate_team_result(*args, **kwargs)
+
+    monkeypatch.setattr(balanced_teams_module, "validate_team_result", validate)
+    result = build_balanced_teams(list("abcd"), dict.fromkeys("abcd", 3), [], [])
+    assert result.score_diff == 0
+    assert len(validations) == 6
