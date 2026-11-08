@@ -1,3 +1,6 @@
+import shutil
+from pathlib import Path
+
 import pytest
 import streamlit as st
 
@@ -50,6 +53,16 @@ def fake_llm(monkeypatch):
     llm = RecordingFakeLLM()
     monkeypatch.setattr(builder_mod, "get_model", lambda model_route=None: llm)
     return llm
+
+
+@pytest.fixture(autouse=True)
+def isolate_local_scores(tmp_path, monkeypatch):
+    """워크트리 경로나 다른 시험의 저장 결과에 영향받지 않는 로컬 점수."""
+    from app.utils import load_scores
+
+    scores_path = tmp_path / "scores.json"
+    shutil.copyfile(Path(__file__).resolve().parents[1] / "data/scores.json", scores_path)
+    monkeypatch.setattr(load_scores, "_scores_path", lambda: scores_path)
 
 
 @pytest.fixture(autouse=True)
