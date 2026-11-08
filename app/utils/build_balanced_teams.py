@@ -70,11 +70,74 @@ def build_balanced_teams(
 
     if not best_results:
         raise ValueError(
-            "유효한 팀 조합을 찾을 수 없습니다. "
-            "묶음·분리·동일 인원·총점차 1 이하·6점 이상 인원차 1 이하를 동시에 만족해야 합니다."
+            _explain_no_valid_teams(
+                members, member_scores, must_link_groups, cannot_link_groups
+            )
         )
 
     return random.choice(best_results)
+
+
+def _explain_no_valid_teams(
+    members: list[str],
+    member_scores: dict[str, int],
+    must_link_groups: list[list[str]],
+    cannot_link_groups: list[list[str]],
+) -> str:
+    """실패 분기에서만 다시 열거해 막힌 조건과 입력 수정 가능성을 설명한다."""
+    min_score_diff = float("inf")
+    min_high_diff = float("inf")
+    min_high_when_score_balanced = float("inf")
+    min_score_when_high_balanced = float("inf")
+    possible_without_groups = False
+
+    for team_a_tuple in combinations(members, len(members) // 2):
+        team_a = list(team_a_tuple)
+        team_a_set = set(team_a)
+        team_b = [m for m in members if m not in team_a_set]
+        if validate_team_result(members, team_a, team_b, [], []).status == "FAIL":
+            continue
+        score_diff = abs(
+            compute_team_score_sum(team_a, member_scores)
+            - compute_team_score_sum(team_b, member_scores)
+        )
+        high_diff = _high_score_count_diff(team_a, team_b, member_scores)
+        if score_diff <= 1 and high_diff <= 1:
+            possible_without_groups = True
+        if validate_team_result(
+            members, team_a, team_b, must_link_groups, cannot_link_groups
+        ).status == "FAIL":
+            continue
+        min_score_diff = min(min_score_diff, score_diff)
+        min_high_diff = min(min_high_diff, high_diff)
+        if score_diff <= 1:
+            min_high_when_score_balanced = min(min_high_when_score_balanced, high_diff)
+        if high_diff <= 1:
+            min_score_when_high_balanced = min(min_score_when_high_balanced, score_diff)
+
+    prefix = "유효한 팀 조합을 찾을 수 없습니다: "
+    if min_score_diff == float("inf"):
+        return (
+            prefix + "묶음·분리·동일 인원 조건만으로도 가능한 조합이 없습니다; "
+            "묶음·분리 입력과 명단 인원을 확인해주세요"
+        )
+
+    reasons = []
+    if min_score_diff > 1:
+        reasons.append(f"총점차 1 이하가 불가능합니다 (가능한 최소 총점차 {min_score_diff}점)")
+    if min_high_diff > 1:
+        reasons.append(f"6점 이상 인원차 1 이하가 불가능합니다 (가능한 최소 인원차 {min_high_diff}명)")
+    if not reasons:
+        reasons.append(
+            "총점차와 고득점 균형을 각각 맞출 수 있지만 동시에 만족할 수 없습니다: "
+            f"총점차 ≤1 이면 6점 이상 차 최소 {min_high_when_score_balanced}명 · "
+            f"6점 이상 ≤1 이면 총점차 최소 {min_score_when_high_balanced}점"
+        )
+    reasons.append(
+        "묶음·분리 때문 — 묶음·분리 입력을 수정해주세요" if possible_without_groups
+        else "명단의 점수 구성 때문 — 묶음·분리로는 고칠 수 없다"
+    )
+    return prefix + "; ".join(reasons)
 
 
 def _score_distribution_key(
