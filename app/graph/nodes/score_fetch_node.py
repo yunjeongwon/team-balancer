@@ -1,5 +1,6 @@
 import logging
 
+from app.constants import PLACEHOLDER_MEMBER
 from app.graph.state import TeamState
 from app.utils.load_scores import load_scores
 
@@ -13,7 +14,10 @@ def score_fetch_node(state: TeamState) -> TeamState:
     member_scores = {}
     member_score_sources = {}
     for member in members:
-        if member in scores:
+        if member == PLACEHOLDER_MEMBER:
+            member_scores[member] = 0
+            member_score_sources[member] = "default"
+        elif member in scores:
             member_scores[member] = scores[member]
             member_score_sources[member] = "registered"
         else:

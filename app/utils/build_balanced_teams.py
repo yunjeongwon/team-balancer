@@ -5,10 +5,8 @@ import random
 from app.utils.compute_team_score_sum import compute_team_score_sum
 from app.utils.validate_team_result import validate_team_result
 
-# 인원이 많이 몰린 점수대는 실력이 비슷한 사람들이라 인원 수가 한두 명 어긋나도
-# 균형에 영향이 적다. 그 층의 "정확히 반반" 강제를 풀어 조합 다양성을 확보한다.
-CROWDED_SCORE_TIER_SIZE = 4
-CROWDED_TIER_COUNT_ALLOWANCE = 2
+# D-1의 6·7점 고득점층은 인원 차이를 최대 1명으로 고정한다.
+HIGH_SCORE_THRESHOLD = 6
 
 
 @dataclass(frozen=True)
@@ -47,6 +45,8 @@ def build_balanced_teams(
         team_a_score_sum = compute_team_score_sum(team_a, member_scores)
         team_b_score_sum = compute_team_score_sum(team_b, member_scores)
         score_diff = abs(team_a_score_sum - team_b_score_sum)
+        if score_diff > 1 or _high_score_count_diff(team_a, team_b, member_scores) > 1:
+            continue
         score_balance_key = _score_distribution_key(team_a, team_b, member_scores)
         sort_key = (score_diff, score_balance_key)
 
@@ -69,7 +69,10 @@ def build_balanced_teams(
             )
 
     if not best_results:
-        raise ValueError("유효한 팀 조합을 찾을 수 없습니다.")
+        raise ValueError(
+            "유효한 팀 조합을 찾을 수 없습니다. "
+            "묶음·분리·동일 인원·총점차 1 이하·6점 이상 인원차 1 이하를 동시에 만족해야 합니다."
+        )
 
     return random.choice(best_results)
 
@@ -83,14 +86,17 @@ def _score_distribution_key(
     differences = []
 
     for score in score_values:
-        tier_size = sum(1 for value in member_scores.values() if value == score)
-        allowance = (
-            CROWDED_TIER_COUNT_ALLOWANCE
-            if tier_size >= CROWDED_SCORE_TIER_SIZE
-            else 0
-        )
-        team_a_count = sum(1 for member in team_a if member_scores[member] == score)
-        team_b_count = sum(1 for member in team_b if member_scores[member] == score)
-        differences.append(max(abs(team_a_count - team_b_count) - allowance, 0))
+        team_a_count = sum(1 for member in team_a if member_scores[member] >= score)
+        team_b_count = sum(1 for member in team_b if member_scores[member] >= score)
+        differences.append(abs(team_a_count - team_b_count))
 
     return tuple(differences)
+
+
+def _high_score_count_diff(
+    team_a: list[str], team_b: list[str], member_scores: dict[str, int]
+) -> int:
+    return abs(
+        sum(member_scores[m] >= HIGH_SCORE_THRESHOLD for m in team_a)
+        - sum(member_scores[m] >= HIGH_SCORE_THRESHOLD for m in team_b)
+    )
