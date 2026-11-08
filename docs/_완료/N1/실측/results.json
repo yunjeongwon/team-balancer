@@ -1,0 +1,45 @@
+[
+  {
+    "viewport": [
+      1280,
+      1000
+    ],
+    "links": {
+      "team": "http://localhost:8620/",
+      "score": "http://localhost:8620/점수_관리"
+    },
+    "score_url": "http://localhost:8620/점수_관리",
+    "page_title": "풋살 팀 편성",
+    "result_box": {
+      "x": 438,
+      "y": 320.796875,
+      "width": 563.1875,
+      "height": 355.0625
+    },
+    "round_trip_authenticated": true,
+    "result_preserved": true
+  },
+  {
+    "viewport": [
+      390,
+      844
+    ],
+    "links": {
+      "team": "http://localhost:8620/",
+      "score": "http://localhost:8620/점수_관리"
+    },
+    "score_url": "http://localhost:8620/점수_관리",
+    "page_title": "풋살 팀 편성",
+    "result_box": {
+      "x": 16,
+      "y": 332.984375,
+      "width": 286.390625,
+      "height": 355.0625
+    },
+    "round_trip_authenticated": true,
+    "result_preserved": true
+  },
+  {
+    "direct_score_without_auth": "login required; save button absent"
+  }
+]
