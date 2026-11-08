@@ -17,7 +17,7 @@ PYTHONPATH=. uv run streamlit run app/main.py
 ## Preview
 
 ### Main UI
-> 실제 Streamlit 기반 팀 생성 UI
+> 예시 이름과 가짜 LLM으로 재현한 Streamlit 팀 생성 UI
 
 ![main-ui](./assets/main-ui.png)
 

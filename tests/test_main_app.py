@@ -431,3 +431,20 @@ def test_new_feedback_outside_approval_requires_regeneration_without_retry(fake_
     assert at.chat_input[0].disabled
     assert at.session_state['displayed_values'] == saved
     assert len(fake_llm.team_prompts) == count
+
+
+def test_navigation_names_pages_without_rerunning_the_entrypoint(fake_llm, monkeypatch):
+    observed_pages = []
+    navigate = st.navigation
+
+    def observe_navigation(pages, *args, **kwargs):
+        observed_pages.append([(page.title, page.url_path) for page in pages])
+        return navigate(pages, *args, **kwargs)
+
+    monkeypatch.setattr(st, "navigation", observe_navigation)
+    at = _app()
+
+    assert observed_pages == [[("팀 편성", ""), ("점수 관리", "점수_관리")]]
+    assert not at.exception
+    assert len(at.text_area) == 1
+    assert [button.label for button in at.button] == ["팀 생성"]
