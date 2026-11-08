@@ -150,7 +150,7 @@ def test_confirm_adds_scoreless_result_without_changing_previous_message(fake_ll
     assert "🟡 골드팀" in rendered
 
 
-def test_fail_status_is_surfaced_to_the_user(fake_llm):
+def test_invalid_feedback_result_is_replaced_before_display(fake_llm):
     fake_llm.team_responses = [
         TeamSchema(team_a=["a"], team_b=["b", "c", "d"], score_diff=0, reason="invalid")
     ]
@@ -161,8 +161,11 @@ def test_fail_status_is_surfaced_to_the_user(fake_llm):
     at.chat_input[0].set_value("다시 섞어줘").run()
 
     rendered = at.chat_message[-1].markdown[0].value
-    assert "검증 실패" in rendered
-    assert "팀 인원 수 불일치" in rendered
+    assert "검증 실패" not in rendered
+    assert "🔵 블루팀 (총점: 6)" in rendered
+    assert "🟡 골드팀 (총점: 6)" in rendered
+    for member in "abcd":
+        assert f"{member}(3 · 기본)" in rendered
 
 
 def test_feedback_reaches_the_prompt_as_plain_text_not_a_dict(fake_llm):
