@@ -12,6 +12,7 @@ from app.auth import require_auth
 from app.utils.compute_score_delta import compute_score_delta
 from app.utils.load_scores import load_scores, load_settings, save_scores, save_settings
 
+st.set_page_config(page_title="풋살 팀 편성", page_icon="⚽")
 require_auth()
 
 _settings = load_settings()

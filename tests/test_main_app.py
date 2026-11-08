@@ -264,3 +264,170 @@ def test_apptest_main_does_not_reinject_github_token(fake_llm):
     at = _app()
 
     assert ls._get_token() is None
+
+
+def test_confirm_after_revision_and_cache_clear_uses_last_displayed_result(fake_llm, monkeypatch):
+    from langgraph.graph.state import CompiledStateGraph
+    import random
+
+    monkeypatch.setattr(random, 'choice', lambda results: next(
+        r for r in results if set(r.team_a) == {'a', 'b'}
+    ))
+    fake_llm.team_responses = [
+        TeamSchema(team_a=['a', 'c'], team_b=['b', 'd'], score_diff=0, reason='revised')
+    ]
+    at = _app()
+    _generate(at, 'a b c d')
+    assert set(at.session_state['displayed_values']['team_a']) == {'a', 'b'}
+    at.chat_input[0].set_value('a와 c를 같은 팀으로').run()
+    last_values = dict(at.session_state['displayed_values'])
+    assert last_values['team_a'] == ['a', 'c']
+    st.cache_resource.clear()
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('확정은 그래프를 읽거나 실행하지 않는다')
+
+    monkeypatch.setattr(CompiledStateGraph, 'get_state', forbidden)
+    monkeypatch.setattr(CompiledStateGraph, 'invoke', forbidden)
+    at.button[1].click().run()
+    assert not at.exception
+    assert at.session_state['awaiting_approval'] is False
+    assert at.chat_message[-1].markdown[0].value == '🔵 블루팀\n\n- a\n- c\n\n🟡 골드팀\n\n- b\n- d'
+    assert at.code[0].value == '🔵 블루팀\na\nc\n\n🟡 골드팀\nb\nd'
+
+
+def test_chat_input_is_present_disabled_before_generation_and_after_confirm(fake_llm):
+    at = _app()
+    assert at.chat_input[0].disabled
+    _generate(at, 'a b')
+    assert not at.chat_input[0].disabled
+    at.button[1].click().run()
+    assert at.chat_input[0].disabled
+    assert any(c.value == '✅ 확정' for c in at.caption)
+    # AppTest는 disabled에서도 값을 보낸다. 서버의 승인 조건이 차단해야 한다.
+    before = list(at.session_state['messages'])
+    at.chat_input[0].set_value('반영하면 안 됨').run()
+    assert at.session_state['messages'] == before
+
+
+def test_feedback_is_rendered_and_confirm_is_absent_while_model_runs(fake_llm, monkeypatch):
+    at = _app()
+    _generate(at, 'a b')
+    rendered, buttons = [], []
+    original_markdown, original_button = st.markdown, st.button
+
+    def markdown(body, *args, **kwargs):
+        rendered.append(body)
+        return original_markdown(body, *args, **kwargs)
+
+    def button(label, *args, **kwargs):
+        buttons.append(label)
+        return original_button(label, *args, **kwargs)
+
+    monkeypatch.setattr(st, 'markdown', markdown)
+    monkeypatch.setattr(st, 'button', button)
+    original = fake_llm.with_structured_output
+
+    def structured(schema):
+        bound = original(schema)
+        invoke = bound.invoke
+        def observe(prompt):
+            assert '다시 섞어줘' in rendered
+            assert '이대로 확정' not in buttons
+            return invoke(prompt)
+        bound.invoke = observe
+        return bound
+
+    # 캐시를 비워 관측 모델을 바인딩한다. 기존 체크포인트 복구도 함께 거친다.
+    monkeypatch.setattr(fake_llm, 'with_structured_output', structured)
+    st.cache_resource.clear()
+    at.chat_input[0].set_value('다시 섞어줘').run()
+    assert not at.error
+    assert not at.exception
+
+
+def test_input_collapses_only_after_success_and_opens_on_empty_generation(fake_llm):
+    at = _app()
+    assert at.expander[0].proto.expanded
+    _generate(at, 'a b')
+    assert not at.expander[0].proto.expanded
+    assert 'a b' in at.text_area[0].value
+    at.text_area[0].input('').run()
+    at.button[0].click().run()
+    assert at.warning
+    assert at.expander[0].proto.expanded
+
+
+def test_confirm_without_displayed_snapshot_requests_regeneration(fake_llm):
+    at = _app()
+    _generate(at, 'a b')
+    del at.session_state['displayed_values']
+    before = len(at.session_state['messages'])
+    at.button[1].click().run()
+    assert len(at.session_state['messages']) == before
+    assert any('다시 생성' in w.value for w in at.warning)
+
+
+def test_revision_retry_keeps_displayed_snapshot_and_blocks_new_feedback(fake_llm, monkeypatch):
+    at = _app()
+    _generate(at, 'a b')
+    saved = dict(at.session_state['displayed_values'])
+    # 기존 그래프에 바인딩된 응답 목록을 비워 LLM invoke에서 실패하게 한다.
+    fake_llm.team_responses.clear()
+    at.chat_input[0].set_value('같은 요청 재시도').run()
+    assert at.error
+    assert at.expander[0].proto.expanded
+    assert at.session_state['displayed_values'] == saved
+    assert at.chat_input[0].disabled
+    assert at.exception  # 상세 오류는 접힌 expander 안에 남는다.
+    count = len(fake_llm.team_prompts)
+    at.chat_input[0].set_value('새 피드백 차단').run()
+    assert len(fake_llm.team_prompts) == count
+    fake_llm.team_responses.append(TeamSchema(team_a=['a'], team_b=['b'],score_diff=0,reason='retry'))
+    next(b for b in at.button if b.label == '다시 시도').click().run()
+    assert not at.error
+    assert not at.exception
+    assert at.session_state['awaiting_approval']
+    assert '같은 요청 재시도' in fake_llm.team_prompts[-1][-1].content
+    assert sum(m['content'] == '같은 요청 재시도' for m in at.session_state['messages']) == 1
+
+
+def test_terminal_generation_failure_can_retry_and_keeps_input_open(monkeypatch):
+    failed_routes = {'gemini', 'gemini_lite', 'gpt'}
+    at = _app_with_fallbacks(monkeypatch, failed_routes)
+    _generate(at, 'a b')
+    assert at.expander[0].proto.expanded
+    assert not at.expander[-1].proto.expanded
+    failed_routes.clear()
+    next(b for b in at.button if b.label == '다시 시도').click().run()
+    assert not at.error
+    assert at.session_state['awaiting_approval']
+
+
+def test_members_are_listed_on_separate_lines(fake_llm):
+    at = _app()
+    _generate(at, 'a b c d')
+    rendered = at.chat_message[-1].markdown[0].value
+    for name in 'abcd':
+        assert f'\n- {name}(3 · 기본)' in rendered
+
+
+def test_new_feedback_outside_approval_requires_regeneration_without_retry(fake_llm, monkeypatch):
+    from langgraph.graph.state import CompiledStateGraph
+
+    at = _app()
+    _generate(at, 'a b')
+    saved = dict(at.session_state['displayed_values'])
+    original_get_state = CompiledStateGraph.get_state
+
+    def no_approval(self, *args, **kwargs):
+        return original_get_state(self, *args, **kwargs)._replace(next=('team_generator',))
+
+    monkeypatch.setattr(CompiledStateGraph, 'get_state', no_approval)
+    count = len(fake_llm.team_prompts)
+    at.chat_input[0].set_value('새 요청').run()
+    assert any('다시 생성' in w.value for w in at.warning)
+    assert not any(b.label == '다시 시도' for b in at.button)
+    assert at.chat_input[0].disabled
+    assert at.session_state['displayed_values'] == saved
+    assert len(fake_llm.team_prompts) == count
