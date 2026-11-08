@@ -242,12 +242,12 @@ def retry_generation() -> None:
     st.session_state.pending_generate = True
 
 
-st.set_page_config(page_title="풋살 팀 편성", page_icon="⚽")
-require_auth()
+def render_team_page() -> None:
+    require_auth()
 
-# 사용자 메시지는 오른쪽, 어시스턴트 메시지는 왼쪽에 배치한다.
-st.markdown(
-    """
+    # 사용자 메시지는 오른쪽, 어시스턴트 메시지는 왼쪽에 배치한다.
+    st.markdown(
+        """
     <style>
     [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
         flex-direction: row-reverse;
@@ -264,188 +264,195 @@ st.markdown(
     }
     </style>
     """,
-    unsafe_allow_html=True,
-)
+        unsafe_allow_html=True,
+    )
 
-st.title("풋살 팀 편성")
+    st.title("풋살 팀 편성")
 
-for key, default in {
-    "awaiting_approval": False,
-    "config": None,
-    "messages": [],
-    "generation_error": None,
-    "generation_count": 0,
-    "feedback_error": None,
-    "failed_feedback": None,
-    "confirmed": False,
-    "input_warning": None,
-}.items():
-    if key not in st.session_state:
-        st.session_state[key] = default
+    for key, default in {
+        "awaiting_approval": False,
+        "config": None,
+        "messages": [],
+        "generation_error": None,
+        "generation_count": 0,
+        "feedback_error": None,
+        "failed_feedback": None,
+        "confirmed": False,
+        "input_warning": None,
+    }.items():
+        if key not in st.session_state:
+            st.session_state[key] = default
 
-has_error = bool(
-    st.session_state.generation_error
-    or st.session_state.feedback_error
-    or st.session_state.input_warning
-)
-with st.expander(
-    "팀 구성 입력",
-    expanded=has_error or not (st.session_state.awaiting_approval or st.session_state.confirmed),
-):
-    team_request_input = st.text_area(
+    has_error = bool(
+        st.session_state.generation_error
+        or st.session_state.feedback_error
+        or st.session_state.input_warning
+    )
+    with st.expander(
         "팀 구성 입력",
-        placeholder="""팀원: 강병의 김성인 박규원 박종민
+        expanded=has_error or not (st.session_state.awaiting_approval or st.session_state.confirmed),
+    ):
+        team_request_input = st.text_area(
+            "팀 구성 입력",
+            placeholder="""팀원: 강병의 김성인 박규원 박종민
 
 분리: 박종민/김성인
 
 묶음: 박규원-박종민""",
-        height=320,
-        key="team_request_input",
+            height=320,
+            key="team_request_input",
+        )
+        team_create_button_clicked = st.button("팀 생성", on_click=begin_generation)
+
+    is_retry = st.session_state.pop("pending_generate", False)
+    should_generate = team_create_button_clicked or is_retry
+    retry_feedback = st.session_state.pop("retry_feedback", False)
+
+    app = get_app(graph_code_stamp(), _model_route())
+    fallback_notice = st.session_state.pop("fallback_notice", None)
+
+    # 생성이 시작되기 전에 하단 입력을 그려 고정 스크롤 컨테이너를 유지한다.
+    feedback_input = st.chat_input(
+        "수정 반영 중입니다" if st.session_state.get("feedback_input") or retry_feedback
+        else "예: 김철수와 박영희는 같은 팀으로" if st.session_state.awaiting_approval
+        else "팀 생성 후 수정 요청을 입력할 수 있어요",
+        key="feedback_input",
+        disabled=should_generate or retry_feedback or bool(st.session_state.get("feedback_input"))
+        or not st.session_state.awaiting_approval or bool(st.session_state.feedback_error),
     )
-    team_create_button_clicked = st.button("팀 생성", on_click=begin_generation)
 
-is_retry = st.session_state.pop("pending_generate", False)
-should_generate = team_create_button_clicked or is_retry
-retry_feedback = st.session_state.pop("retry_feedback", False)
+    for message in st.session_state.messages:
+        render_message(message)
 
-app = get_app(graph_code_stamp(), _model_route())
-fallback_notice = st.session_state.pop("fallback_notice", None)
+    if st.session_state.pop("scroll_pending", False):
+        scroll_to_latest()
 
-# 생성이 시작되기 전에 하단 입력을 그려 고정 스크롤 컨테이너를 유지한다.
-feedback_input = st.chat_input(
-    "수정 반영 중입니다" if st.session_state.get("feedback_input") or retry_feedback
-    else "예: 김철수와 박영희는 같은 팀으로" if st.session_state.awaiting_approval
-    else "팀 생성 후 수정 요청을 입력할 수 있어요",
-    key="feedback_input",
-    disabled=should_generate or retry_feedback or bool(st.session_state.get("feedback_input"))
-    or not st.session_state.awaiting_approval or bool(st.session_state.feedback_error),
-)
+    if should_generate:
+        if not team_request_input.strip():
+            st.session_state.input_warning = "팀원을 입력해주세요."
+        else:
+            try:
+                initial_graph_input = build_graph_input(team_request_input)
+                st.session_state.thread_id = str(uuid.uuid4())
+                configure_run_logging(st.session_state.thread_id)
+                if not is_retry:
+                    st.session_state.generation_count += 1
+                    if st.session_state.generation_count >= 2:
+                        append_and_render("divider", f"🔄 {st.session_state.generation_count}번째 생성")
+                    append_and_render("user", team_request_input)
+                    st.session_state.team_request = team_request_input
 
-for message in st.session_state.messages:
-    render_message(message)
+                config = {"configurable": {"thread_id": st.session_state.thread_id}}
+                with conversation_progress(fallback_notice or "팀 생성 중 .."):
+                    app.invoke(initial_graph_input, config=config)
+                    snapshot = app.get_state(config)
 
-if st.session_state.pop("scroll_pending", False):
-    scroll_to_latest()
+                if snapshot.next:
+                    st.session_state.awaiting_approval = True
+                    st.session_state.config = config
+                    st.session_state.displayed_values = deepcopy(snapshot.values)
+                    append_and_render("assistant", build_team_message(snapshot.values))
+                    st.session_state.scroll_pending = True
+                    st.rerun()
+            except ValidationError as e:
+                st.session_state.input_warning = str(e) + ". 입력을 수정한 후 다시 팀 생성 버튼을 눌러주세요."
+            except Exception as e:
+                current_route = _model_route()
+                next_route = _next_model_route(current_route)
+                if next_route:
+                    st.session_state.model_route = next_route
+                    st.session_state.pending_generate = True
+                    st.session_state.fallback_notice = (
+                        f"{MODEL_ROUTE_LABELS[current_route]} 호출에 실패해 "
+                        f"{MODEL_ROUTE_LABELS[next_route]}로 자동 재시도합니다."
+                    )
+                    st.rerun()
+                st.session_state.generation_error = e
 
-if should_generate:
-    if not team_request_input.strip():
-        st.session_state.input_warning = "팀원을 입력해주세요."
-    else:
-        try:
-            initial_graph_input = build_graph_input(team_request_input)
-            st.session_state.thread_id = str(uuid.uuid4())
-            configure_run_logging(st.session_state.thread_id)
-            if not is_retry:
-                st.session_state.generation_count += 1
-                if st.session_state.generation_count >= 2:
-                    append_and_render("divider", f"🔄 {st.session_state.generation_count}번째 생성")
-                append_and_render("user", team_request_input)
-                st.session_state.team_request = team_request_input
+    if st.session_state.input_warning:
+        st.warning(st.session_state.input_warning)
 
-            config = {"configurable": {"thread_id": st.session_state.thread_id}}
-            with conversation_progress(fallback_notice or "팀 생성 중 .."):
-                app.invoke(initial_graph_input, config=config)
-                snapshot = app.get_state(config)
-
-            if snapshot.next:
-                st.session_state.awaiting_approval = True
-                st.session_state.config = config
-                st.session_state.displayed_values = deepcopy(snapshot.values)
-                append_and_render("assistant", build_team_message(snapshot.values))
-                st.session_state.scroll_pending = True
-                st.rerun()
-        except ValidationError as e:
-            st.session_state.input_warning = str(e) + ". 입력을 수정한 후 다시 팀 생성 버튼을 눌러주세요."
-        except Exception as e:
-            current_route = _model_route()
-            next_route = _next_model_route(current_route)
-            if next_route:
-                st.session_state.model_route = next_route
-                st.session_state.pending_generate = True
-                st.session_state.fallback_notice = (
-                    f"{MODEL_ROUTE_LABELS[current_route]} 호출에 실패해 "
-                    f"{MODEL_ROUTE_LABELS[next_route]}로 자동 재시도합니다."
-                )
-                st.rerun()
-            st.session_state.generation_error = e
-
-if st.session_state.input_warning:
-    st.warning(st.session_state.input_warning)
-
-if st.session_state.generation_error is not None:
-    st.error("Gemini 3.6 Flash, Gemini 3.5 Flash-Lite, GPT 순차 재시도가 모두 실패했습니다. 잠시 후 다시 시도해주세요.")
-    if st.button("다시 시도", on_click=retry_generation):
-        st.rerun()
-    with st.expander("오류 상세"):
-        st.exception(st.session_state.generation_error)
-
-# AppTest는 disabled 입력도 보낼 수 있으므로 서버에서도 승인 여부·오류를 검사한다.
-processing_feedback = st.session_state.awaiting_approval and (
-    retry_feedback or bool(feedback_input) and not st.session_state.feedback_error
-)
-
-if st.session_state.awaiting_approval and not processing_feedback:
-    if st.button("이대로 확정"):
-        values = st.session_state.get("displayed_values")
-        if not values:
-            st.session_state.input_warning = "보관된 팀이 없습니다. 다시 생성해 주세요."
+    if st.session_state.generation_error is not None:
+        st.error("Gemini 3.6 Flash, Gemini 3.5 Flash-Lite, GPT 순차 재시도가 모두 실패했습니다. 잠시 후 다시 시도해주세요.")
+        if st.button("다시 시도", on_click=retry_generation):
             st.rerun()
-        content = build_team_message(values, include_scores=False)
-        st.session_state.messages.append({
-            "role": "assistant",
-            "content": content,
-            "confirmed": True,
-            "copy_text": content.replace("\n\n- ", "\n").replace("\n- ", "\n"),
-        })
-        st.session_state.awaiting_approval = False
-        st.session_state.confirmed = True
-        st.session_state.feedback_error = None
-        st.session_state.scroll_pending = True
-        st.rerun()
+        with st.expander("오류 상세"):
+            st.exception(st.session_state.generation_error)
 
-if processing_feedback:
-    feedback = st.session_state.failed_feedback if retry_feedback else feedback_input
-    if not retry_feedback:
-        append_and_render("user", feedback)
-    try:
-        configure_run_logging(st.session_state.thread_id)
-        with conversation_progress("수정 반영 중 .."):
-            snapshot = app.get_state(st.session_state.config)
-            if "members_input" not in snapshot.values:
-                original_request = get_original_team_request(st.session_state.messages)
-                if not original_request:
-                    raise RuntimeError("기존 팀 구성 입력을 찾을 수 없습니다.")
-                app.invoke(build_graph_input(original_request), config=st.session_state.config)
+    # AppTest는 disabled 입력도 보낼 수 있으므로 서버에서도 승인 여부·오류를 검사한다.
+    processing_feedback = st.session_state.awaiting_approval and (
+        retry_feedback or bool(feedback_input) and not st.session_state.feedback_error
+    )
+
+    if st.session_state.awaiting_approval and not processing_feedback:
+        if st.button("이대로 확정"):
+            values = st.session_state.get("displayed_values")
+            if not values:
+                st.session_state.input_warning = "보관된 팀이 없습니다. 다시 생성해 주세요."
+                st.rerun()
+            content = build_team_message(values, include_scores=False)
+            st.session_state.messages.append({
+                "role": "assistant",
+                "content": content,
+                "confirmed": True,
+                "copy_text": content.replace("\n\n- ", "\n").replace("\n- ", "\n"),
+            })
+            st.session_state.awaiting_approval = False
+            st.session_state.confirmed = True
+            st.session_state.feedback_error = None
+            st.session_state.scroll_pending = True
+            st.rerun()
+
+    if processing_feedback:
+        feedback = st.session_state.failed_feedback if retry_feedback else feedback_input
+        if not retry_feedback:
+            append_and_render("user", feedback)
+        try:
+            configure_run_logging(st.session_state.thread_id)
+            with conversation_progress("수정 반영 중 .."):
+                snapshot = app.get_state(st.session_state.config)
+                if "members_input" not in snapshot.values:
+                    original_request = get_original_team_request(st.session_state.messages)
+                    if not original_request:
+                        raise RuntimeError("기존 팀 구성 입력을 찾을 수 없습니다.")
+                    app.invoke(build_graph_input(original_request), config=st.session_state.config)
+                    snapshot = app.get_state(st.session_state.config)
+
+                if snapshot.next == ("human_approval",):
+                    app.invoke(Command(resume=feedback), config=st.session_state.config)
+                elif retry_feedback:
+                    # 같은 피드백으로 실패한 노드를 다시 실행한다. 새 resume은 보내지 않는다.
+                    app.invoke(None, config=st.session_state.config)
+                else:
+                    st.session_state.input_warning = "수정 대기 상태가 아닙니다. 팀을 다시 생성해 주세요."
+                    st.session_state.awaiting_approval = False
+                    st.session_state.scroll_pending = True
+                    st.rerun()
                 snapshot = app.get_state(st.session_state.config)
 
-            if snapshot.next == ("human_approval",):
-                app.invoke(Command(resume=feedback), config=st.session_state.config)
-            elif retry_feedback:
-                # 같은 피드백으로 실패한 노드를 다시 실행한다. 새 resume은 보내지 않는다.
-                app.invoke(None, config=st.session_state.config)
-            else:
-                st.session_state.input_warning = "수정 대기 상태가 아닙니다. 팀을 다시 생성해 주세요."
-                st.session_state.awaiting_approval = False
-                st.session_state.scroll_pending = True
-                st.rerun()
-            snapshot = app.get_state(st.session_state.config)
+            st.session_state.displayed_values = deepcopy(snapshot.values)
+            append_and_render("assistant", build_team_message(snapshot.values))
+            st.session_state.feedback_error = None
+            st.session_state.failed_feedback = None
+            st.session_state.scroll_pending = True
+            st.rerun()
+        except Exception as e:
+            st.session_state.feedback_error = e
+            st.session_state.failed_feedback = feedback
+            st.session_state.scroll_pending = True
+            st.rerun()
 
-        st.session_state.displayed_values = deepcopy(snapshot.values)
-        append_and_render("assistant", build_team_message(snapshot.values))
-        st.session_state.feedback_error = None
-        st.session_state.failed_feedback = None
-        st.session_state.scroll_pending = True
-        st.rerun()
-    except Exception as e:
-        st.session_state.feedback_error = e
-        st.session_state.failed_feedback = feedback
-        st.session_state.scroll_pending = True
-        st.rerun()
+    if st.session_state.feedback_error is not None:
+        st.error("수정 반영 중 오류가 발생했습니다. 같은 요청을 다시 시도하거나 팀을 다시 생성해 주세요.")
+        if st.button("다시 시도"):
+            st.session_state.retry_feedback = True
+            st.rerun()
+        with st.expander("오류 상세"):
+            st.exception(st.session_state.feedback_error)
 
-if st.session_state.feedback_error is not None:
-    st.error("수정 반영 중 오류가 발생했습니다. 같은 요청을 다시 시도하거나 팀을 다시 생성해 주세요.")
-    if st.button("다시 시도"):
-        st.session_state.retry_feedback = True
-        st.rerun()
-    with st.expander("오류 상세"):
-        st.exception(st.session_state.feedback_error)
+
+st.set_page_config(page_title="풋살 팀 편성", page_icon="⚽")
+st.navigation([
+    st.Page(render_team_page, title="팀 편성", default=True),
+    st.Page("pages/2_점수_관리.py", title="점수 관리", url_path="점수_관리"),
+]).run()
