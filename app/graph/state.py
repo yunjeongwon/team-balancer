@@ -24,10 +24,8 @@ class TeamState(TypedDict):
     score_diff: int
     output_reason: str
 
-    # Eval
-    evaluation_status: Literal["PASS", "FAIL"]
-    evaluation_reason: str
-    evaluation_count: int
-
     # Feedback
     feedback: Optional[str]
+    request_must_link: list[list[str]]  # 수정 요청으로 쌓인 조건
+    request_cannot_link: list[list[str]]
+    notice: str  # 요청을 반영하지 못했을 때 화면에 보일 이유

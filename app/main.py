@@ -13,41 +13,18 @@ from app.auth import require_auth
 from app.constants import PLACEHOLDER_MEMBER
 from app.exceptions.validation import ValidationError
 from app.graph.builder import graph_builder
-from app.llm.model import get_default_model_route
 from app.logging_config import configure_run_logging
 from app.utils.compute_team_score_sum import compute_team_score_sum
 from app.utils.load_scores import load_settings
 from app.utils.parse_team_request import parse_team_request
 from pathlib import Path
-import os
 import uuid
 
 load_dotenv()
 
 @st.cache_resource
-def get_app(graph_code_stamp: tuple[tuple[str, int], ...], model_route: str):
-    return graph_builder(model_route)
-
-
-MODEL_ROUTE_LABELS = {
-    "gemini": "Gemini 3.6 Flash",
-    "gemini_lite": "Gemini 3.5 Flash-Lite",
-    "gpt": "GPT",
-}
-
-
-def _model_route() -> str:
-    if os.environ.get("USE_GPT") == "1":
-        return "gpt"
-    return st.session_state.get("model_route", get_default_model_route())
-
-
-def _next_model_route(model_route: str) -> str | None:
-    if model_route == "gemini":
-        return "gemini_lite"
-    if model_route == "gemini_lite":
-        return "gpt"
-    return None
+def get_app(graph_code_stamp: tuple[tuple[str, int], ...]):
+    return graph_builder()
 
 
 def graph_code_stamp() -> tuple[tuple[str, int], ...]:
@@ -57,7 +34,9 @@ def graph_code_stamp() -> tuple[tuple[str, int], ...]:
         "app/graph/nodes/input_node.py",
         "app/graph/nodes/score_fetch_node.py",
         "app/graph/nodes/team_generator_node.py",
-        "app/graph/nodes/evaluator_node.py",
+        "app/llm/model.py",
+        "app/schemas/constraint_schema.py",
+        "app/utils/build_request_prompt.py",
         "app/graph/nodes/human_approval_node.py",
         "app/utils/build_balanced_teams.py",
         "app/utils/validate_team_result.py",
@@ -139,8 +118,8 @@ def build_team_message(values: dict, include_scores: bool = True) -> str:
 
     message = f"{team_a_title}\n\n{team_a}\n\n{team_b_title}\n\n{team_b}"
 
-    if values.get("evaluation_status") == "FAIL":
-        message += f"\n\n⚠️ 검증 실패 (자동 재시도 한도 도달)\n{values.get('evaluation_reason', '')}"
+    if include_scores and values.get("notice"):
+        message += f"\n\n⚠️ {values['notice']}"
 
     return message
 
@@ -234,7 +213,6 @@ def begin_generation() -> None:
     st.session_state.feedback_error = None
     st.session_state.failed_feedback = None
     st.session_state.input_warning = None
-    st.session_state.model_route = get_default_model_route()
 
 
 def retry_generation() -> None:
@@ -308,8 +286,7 @@ def render_team_page() -> None:
     should_generate = team_create_button_clicked or is_retry
     retry_feedback = st.session_state.pop("retry_feedback", False)
 
-    app = get_app(graph_code_stamp(), _model_route())
-    fallback_notice = st.session_state.pop("fallback_notice", None)
+    app = get_app(graph_code_stamp())
 
     # 생성이 시작되기 전에 하단 입력을 그려 고정 스크롤 컨테이너를 유지한다.
     feedback_input = st.chat_input(
@@ -343,7 +320,7 @@ def render_team_page() -> None:
                     st.session_state.team_request = team_request_input
 
                 config = {"configurable": {"thread_id": st.session_state.thread_id}}
-                with conversation_progress(fallback_notice or "팀 생성 중 .."):
+                with conversation_progress("팀 생성 중 .."):
                     app.invoke(initial_graph_input, config=config)
                     snapshot = app.get_state(config)
 
@@ -357,23 +334,13 @@ def render_team_page() -> None:
             except ValidationError as e:
                 st.session_state.input_warning = str(e) + ". 입력을 수정한 후 다시 팀 생성 버튼을 눌러주세요."
             except Exception as e:
-                current_route = _model_route()
-                next_route = _next_model_route(current_route)
-                if next_route:
-                    st.session_state.model_route = next_route
-                    st.session_state.pending_generate = True
-                    st.session_state.fallback_notice = (
-                        f"{MODEL_ROUTE_LABELS[current_route]} 호출에 실패해 "
-                        f"{MODEL_ROUTE_LABELS[next_route]}로 자동 재시도합니다."
-                    )
-                    st.rerun()
                 st.session_state.generation_error = e
 
     if st.session_state.input_warning:
         st.warning(st.session_state.input_warning)
 
     if st.session_state.generation_error is not None:
-        st.error("Gemini 3.6 Flash, Gemini 3.5 Flash-Lite, GPT 순차 재시도가 모두 실패했습니다. 잠시 후 다시 시도해주세요.")
+        st.error("팀 생성에 실패했습니다. 잠시 후 다시 시도해주세요.")
         if st.button("다시 시도", on_click=retry_generation):
             st.rerun()
         with st.expander("오류 상세"):

@@ -24,7 +24,7 @@ PYTHONPATH=. uv run streamlit run app/main.py
 ### LangGraph Workflow
 > 상태(State) 기반 AI Workflow 구조
 
-![workflow](./assets/workflow-graph.png)
+아래 [시스템 아키텍처](#시스템-아키텍처) 참고
 
 ---
 
@@ -60,7 +60,7 @@ PYTHONPATH=. uv run streamlit run app/main.py
 | 사용 환경 | 실제 18명 풋살 운영 |
 | 사용 빈도 | 주 2회 지속 사용 |
 | 핵심 구조 | LangGraph 기반 상태 관리 |
-| Workflow | Generate → Evaluate → Human Approval |
+| Workflow | Generate → Human Approval |
 | 사용자 피드백 반영 | 묶음 그룹 / 분리 그룹 기능 추가 |
 
 ---
@@ -68,7 +68,7 @@ PYTHONPATH=. uv run streamlit run app/main.py
 ## 주요 기능
 
 ### AI 기반 팀 생성
-- LLM 기반 팀 조합 생성
+- 코드가 조건을 만족하는 조합을 전부 탐색해 최선 중 무작위 선택
 - 랜덤성과 밸런스를 동시에 고려
 
 ### 상태 기반 Workflow
@@ -82,7 +82,7 @@ PYTHONPATH=. uv run streamlit run app/main.py
 - 실제 운영 환경에 맞는 현실적인 AI 시스템 설계
 
 ### 팀 밸런스 평가
-- score diff 기반 평가 로직 적용
+- 총점차 1 이하·고득점 분배를 코드가 보장
 - 극단적인 팀 점수 차이 방지
 
 ### 조건 기반 팀 구성
@@ -103,7 +103,7 @@ PYTHONPATH=. uv run streamlit run app/main.py
 |---|---|
 | Language | Python 3.11+ |
 | AI Workflow | LangGraph |
-| LLM | Gemini 3.6 Flash · 3.5 Flash-Lite (무료 등급), GPT-5.6 Luna |
+| LLM | Gemini 3.8 Flash · 3.6 Flash · 3.5 Flash-Lite (무료 등급), GPT-5.6 Luna |
 | Validation | Pydantic |
 | State Management | TypedDict |
 | UI | Streamlit |
@@ -119,13 +119,11 @@ Input
   ↓
 Score Fetch
   ↓
-Team Generator (LLM)
-  ↓
-Evaluator
+Team Generator (코드 조합 탐색)
   ↓
 Human Approval
    ├─ 승인 → 종료
-   └─ 피드백 → 재생성 루프
+   └─ 피드백 → LLM이 조건으로 번역 → Team Generator
 ```
 
 ---
@@ -177,9 +175,9 @@ Human Approval
 완전 최적화는 재미 요소가 감소했습니다.
 
 따라서:
-- LLM 기반 조합 생성
-- score diff 평가
-- 임계치 기반 재생성
+- 팀 계산은 코드의 조합 탐색
+- 동점 후보 안에서 무작위 선택
+- 자연어 요청은 LLM이 조건으로 번역
 
 방식을 결합해:
 
@@ -213,7 +211,7 @@ LangGraph는:
 
 ---
 
-### 왜 알고리즘 대신 LLM 생성 방식을 사용했는가?
+### LLM과 알고리즘의 역할 분담
 
 실제 운영에서는:
 
@@ -227,7 +225,7 @@ LangGraph는:
 - cannot_link
 - 사용자 피드백
 
-같은 자연어 수준 요구사항 처리에 유리했습니다.
+같은 자연어 요구는 LLM이 읽고, 조건을 지키는 계산은 코드가 맡습니다. LLM이 직접 팀을 짜던 때는 조건을 못 맞춰 요청이 버려지는 일이 있었습니다.
 
 ---
 
@@ -269,9 +267,9 @@ Workflow 전체를 상태 기반으로 관리 가능해졌습니다.
 랜덤 셔플 시 점수 차이가 과도하게 발생
 
 #### 해결
-LLM 생성 후:
+코드가 조합을 탐색하며:
 - score diff 계산
-- 평가 단계 추가
+- 분배 고름 비교
 
 #### 결과
 랜덤성을 유지하면서도 균형 잡힌 팀 생성 가능
@@ -367,7 +365,7 @@ GOOGLE_API_KEY=your_key
 OPENAI_API_KEY=your_key   # GPT 폴백 시 필요
 ```
 
-**Gemini 3.6 Flash → Gemini 3.5 Flash-Lite(둘 다 무료 등급) → 직접 OpenAI GPT** 순서로 자동 재시도합니다. 세 경로가 모두 실패할 때만 오류를 표시합니다. 앱을 처음부터 직접 GPT로 띄우려면 `USE_GPT=1`을 설정하세요.
+팀 생성은 코드가 계산하므로 AI 없이 동작합니다. 수정 요청은 AI가 묶음·분리 조건으로 번역하며 **Gemini 3.8 Flash → 3.6 Flash → 3.5 Flash-Lite → OpenAI GPT** 순서로 자동 재시도합니다. 모두 실패할 때만 오류를 표시합니다. 앱을 처음부터 직접 GPT로 띄우려면 `USE_GPT=1`을 설정하세요.
 
 ### 4. 실행
 
@@ -405,7 +403,7 @@ GITHUB_TOKEN    = "..."
 
 > `APP_PASSWORD`는 로그인 게이트용 공유 비밀번호입니다. 접근을 허용할 사람에게만 알려주세요.
 
-> 앱은 Gemini 3.6 Flash가 실패하면 3.5 Flash-Lite를, 그것도 실패하면 직접 OpenAI GPT를 자동으로 호출합니다. 항상 직접 GPT로 띄우려면 `USE_GPT = "1"`을 추가하세요.
+> 앱은 Gemini 3.8 Flash → 3.6 Flash → 3.5 Flash-Lite → OpenAI GPT 순서로 자동 전환합니다. 항상 직접 GPT로 띄우려면 `USE_GPT = "1"`을 추가하세요.
 
 ### 3. 점수 갱신
 

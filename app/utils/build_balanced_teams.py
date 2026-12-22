@@ -22,7 +22,11 @@ def build_balanced_teams(
     member_scores: dict[str, int],
     must_link_groups: list[list[str]],
     cannot_link_groups: list[list[str]],
+    previous_team_a: list[str] | None = None,
+    reshuffle: bool = False,
 ) -> BalancedTeamResult:
+    """previous_team_a 를 주면 동점 후보 중 이전과 가장 비슷한 팀을 고른다.
+    reshuffle 이면 반대로 이전과 같은 조합을 피한다."""
     team_size = len(members) // 2
     best_sort_key = None
     best_results = []
@@ -75,7 +79,26 @@ def build_balanced_teams(
             )
         )
 
-    return random.choice(best_results)
+    if previous_team_a is None:
+        return random.choice(best_results)
+
+    previous = set(previous_team_a)
+
+    def overlap(result: BalancedTeamResult) -> int:
+        return max(len(previous & set(result.team_a)), len(previous & set(result.team_b)))
+
+    if reshuffle:
+        different = [r for r in best_results if overlap(r) < len(previous)]
+        return random.choice(different or best_results)
+
+    closest = max(overlap(r) for r in best_results)
+    chosen = random.choice([r for r in best_results if overlap(r) == closest])
+    # 팀 색이 뒤바뀌어 보이지 않게 이전 블루팀과 더 겹치는 쪽을 team_a 로 둔다.
+    if len(previous & set(chosen.team_b)) > len(previous & set(chosen.team_a)):
+        chosen = BalancedTeamResult(
+            chosen.team_b, chosen.team_a, chosen.score_diff, chosen.reason
+        )
+    return chosen
 
 
 def _explain_no_valid_teams(

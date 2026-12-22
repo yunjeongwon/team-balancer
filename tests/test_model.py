@@ -1,54 +1,71 @@
+import pytest
+
 from app.llm import model as model_mod
 
 
-def _spy_init(monkeypatch, calls):
+class _Fake:
+    def __init__(self, name, failing, kwargs):
+        self.name, self.failing, self.kwargs = name, failing, kwargs
+
+    def with_structured_output(self, schema):
+        from langchain_core.runnables import RunnableLambda
+
+        def answer(_):
+            if self.name in self.failing:
+                raise RuntimeError(self.name)
+            return self.name
+
+        return RunnableLambda(answer)
+
+
+@pytest.fixture
+def created(monkeypatch):
+    models, failing = [], set()
+
     def fake_init(model, model_provider, **kwargs):
-        calls.append({"model": model, "model_provider": model_provider, **kwargs})
-        return object()
+        models.append(_Fake(model, failing, kwargs))
+        return models[-1]
 
     monkeypatch.setattr(model_mod, "init_chat_model", fake_init)
-
-
-def test_get_model_uses_gemini_by_default(monkeypatch):
-    calls = []
-    _spy_init(monkeypatch, calls)
     monkeypatch.delenv("USE_GPT", raising=False)
-    model_mod.get_model.cache_clear()
-
-    model_mod.get_model()
-
-    assert calls[-1] == {"model": "gemini-3.6-flash", "model_provider": "google_genai"}
+    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    return models, failing
 
 
-def test_get_model_uses_gemini_lite_route(monkeypatch):
-    calls = []
-    _spy_init(monkeypatch, calls)
-    model_mod.get_model.cache_clear()
+@pytest.mark.parametrize(
+    "failed, expected",
+    [
+        (0, "gemini-3.8-flash"),
+        (1, "gemini-3.6-flash"),
+        (2, "gemini-3.5-flash-lite"),
+        (3, model_mod.GPT_MODEL),
+    ],
+)
+def test_falls_back_in_order(created, failed, expected):
+    _, failing = created
+    failing.update(model_mod.GEMINI_MODELS[:failed])
 
-    model_mod.get_model("gemini_lite")
-
-    assert calls[-1] == {"model": "gemini-3.5-flash-lite", "model_provider": "google_genai"}
-
-
-def test_get_model_uses_gpt_route(monkeypatch):
-    calls = []
-    _spy_init(monkeypatch, calls)
-    model_mod.get_model.cache_clear()
-
-    model_mod.get_model("gpt")
-
-    assert calls[-1] == {"model": "gpt-5.6-luna", "model_provider": "openai"}
+    assert model_mod.get_model(dict).invoke("x") == expected
 
 
-def test_default_route_ignores_leftover_omniroute_setting(monkeypatch):
-    """OmniRoute는 제거됐다. 배포 secret에 값이 남아 있어도 Gemini부터 시작해야 한다."""
-    monkeypatch.setenv("OMNIROUTE_BASE_URL", "https://llm.example.com/v1")
-    monkeypatch.delenv("USE_GPT", raising=False)
+def test_each_model_gives_up_quickly(created):
+    models, _ = created
+    model_mod.get_model(dict)
 
-    assert model_mod.get_default_model_route() == "gemini"
+    assert all(m.kwargs["max_retries"] == 1 and m.kwargs["timeout"] == 15 for m in models)
 
 
-def test_default_route_uses_gpt_when_forced(monkeypatch):
+def test_gpt_is_skipped_without_key(created, monkeypatch):
+    models, _ = created
+    monkeypatch.delenv("OPENAI_API_KEY")
+    model_mod.get_model(dict)
+
+    assert [m.name for m in models] == list(model_mod.GEMINI_MODELS)
+
+
+def test_use_gpt_forces_gpt_only(created, monkeypatch):
+    models, _ = created
     monkeypatch.setenv("USE_GPT", "1")
+    model_mod.get_model(dict)
 
-    assert model_mod.get_default_model_route() == "gpt"
+    assert [m.name for m in models] == [model_mod.GPT_MODEL]

@@ -23,5 +23,3 @@ def test_each_node_logs_its_progress_message(fake_llm, caplog):
     assert "가중치 적용 완료" in messages
     assert "팀 생성 중 .." in messages
     assert "팀 생성 완료" in messages
-    assert "'1번째' 검증 중 .." in messages
-    assert "'1번째' 검증 완료" in messages

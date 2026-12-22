@@ -21,5 +21,4 @@ def human_approval_node(state: TeamState) -> TeamState:
     return {
         "messages": [message],
         "feedback": feedback,
-        "evaluation_count": 0
     }

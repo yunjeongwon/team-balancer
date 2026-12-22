@@ -11,6 +11,5 @@ def test_graph_builder_compiles_with_expected_nodes(fake_llm):
         "input",
         "score_fetch",
         "team_generator",
-        "evaluator",
         "human_approval",
     }

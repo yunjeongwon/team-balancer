@@ -1,5 +1,6 @@
 import logging
 import random
+import re
 
 from app.constants import PLACEHOLDER_MEMBER
 from app.exceptions.validation import ValidationError
@@ -14,7 +15,7 @@ def input_node(state: TeamState) -> TeamState:
     cannot_link_groups_input = state["cannot_link_groups_input"]
 
     # members_input => members
-    members = members_input.split()
+    members = [m for m in re.split(r"[\s,]+", members_input) if m]
 
     member_set = set(members)
     if len(member_set) != len(members):

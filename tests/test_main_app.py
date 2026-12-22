@@ -4,8 +4,7 @@ from streamlit.testing.v1 import AppTest
 import app.graph.builder as builder_mod
 import app.graph.nodes.score_fetch_node as score_fetch_mod
 from app.constants import PLACEHOLDER_MEMBER
-from app.schemas.evaluation_schema import EvaluationSchema
-from app.schemas.team_schema import TeamSchema
+from app.schemas.constraint_schema import RequestConstraints
 
 
 def _app():
@@ -67,10 +66,6 @@ a/c
 
 
 def test_empty_placeholder_member_is_not_shown_to_the_user(fake_llm):
-    fake_llm.team_responses = [
-        TeamSchema(team_a=["a", PLACEHOLDER_MEMBER], team_b=["b", "c"], score_diff=0, reason="fake")
-    ]
-
     at = _app()
     _generate(at, "a b c")
 
@@ -150,22 +145,16 @@ def test_confirm_adds_scoreless_result_without_changing_previous_message(fake_ll
     assert "🟡 골드팀" in rendered
 
 
-def test_invalid_feedback_result_is_replaced_before_display(fake_llm):
-    fake_llm.team_responses = [
-        TeamSchema(team_a=["a"], team_b=["b", "c", "d"], score_diff=0, reason="invalid")
-    ]
-
+def test_unapplied_request_is_shown_to_the_user_but_not_copied(fake_llm):
+    fake_llm.responses = [RequestConstraints(unsupported="팀 색은 지정할 수 없습니다.")]
     at = _app()
     _generate(at, "a b c d")
 
-    at.chat_input[0].set_value("다시 섞어줘").run()
+    at.chat_input[0].set_value("a를 블루팀으로").run()
+    assert "⚠️ 이전 팀을 유지합니다. 팀 색" in at.chat_message[-1].markdown[0].value
 
-    rendered = at.chat_message[-1].markdown[0].value
-    assert "검증 실패" not in rendered
-    assert "🔵 블루팀 (총점: 6)" in rendered
-    assert "🟡 골드팀 (총점: 6)" in rendered
-    for member in "abcd":
-        assert f"{member}(3 · 기본)" in rendered
+    at.button[1].click().run()
+    assert "⚠️" not in at.code[0].value
 
 
 def test_feedback_reaches_the_prompt_as_plain_text_not_a_dict(fake_llm):
@@ -174,7 +163,7 @@ def test_feedback_reaches_the_prompt_as_plain_text_not_a_dict(fake_llm):
 
     at.chat_input[0].set_value("a와 b는 같은 팀으로").run()
 
-    retry_prompt_text = fake_llm.team_prompts[-1][-1].content
+    retry_prompt_text = fake_llm.prompts[-1][-1].content
     assert "a와 b는 같은 팀으로" in retry_prompt_text
     assert "{'feedback'" not in retry_prompt_text
 
@@ -190,68 +179,8 @@ def test_feedback_recovers_when_graph_cache_loses_its_checkpoint(fake_llm):
     at.chat_input[0].set_value("a와 b는 같은 팀으로").run()
 
     assert at.session_state["awaiting_approval"] is True
-    retry_prompt_text = fake_llm.team_prompts[-1][-1].content
+    retry_prompt_text = fake_llm.prompts[-1][-1].content
     assert "a와 b는 같은 팀으로" in retry_prompt_text
-
-
-class _FallbackFakeLLM:
-    """지정한 경로에서만 실패하는 모델 stub."""
-
-    def __init__(self, model_route, failed_routes):
-        self.model_route = model_route
-        self.failed_routes = failed_routes
-
-    def with_structured_output(self, schema):
-        return self
-
-    def invoke(self, prompt):
-        if self.model_route in self.failed_routes:
-            raise RuntimeError(f"simulated {self.model_route} failure")
-        return EvaluationSchema(status="PASS", reason="gpt ok")
-
-
-def _app_with_fallbacks(monkeypatch, failed_routes):
-    st.cache_resource.clear()
-    monkeypatch.delenv("USE_GPT", raising=False)
-    monkeypatch.setattr(
-        builder_mod,
-        "get_model",
-        lambda model_route=None: _FallbackFakeLLM(model_route, failed_routes),
-    )
-
-    at = AppTest.from_file("app/main.py")
-    at.session_state["authenticated"] = True
-    at.run()
-    return at
-
-
-def test_gemini_failure_falls_back_to_gemini_lite(monkeypatch):
-    at = _app_with_fallbacks(monkeypatch, {"gemini"})
-
-    _generate_structured(at, "팀원:\na\nb\nc\nd\n")
-
-    assert at.session_state["model_route"] == "gemini_lite"
-    assert at.session_state["awaiting_approval"] is True
-
-
-def test_both_gemini_failures_fall_back_to_gpt(monkeypatch):
-    at = _app_with_fallbacks(monkeypatch, {"gemini", "gemini_lite"})
-
-    _generate_structured(at, "팀원:\na\nb\nc\nd\n")
-
-    assert at.session_state["model_route"] == "gpt"
-    assert at.session_state["awaiting_approval"] is True
-    assert "GPT로 전환하고 재시도" not in [b.label for b in at.button]
-
-
-def test_shows_error_only_after_gpt_fallback_also_fails(monkeypatch):
-    at = _app_with_fallbacks(monkeypatch, {"gemini", "gemini_lite", "gpt"})
-
-    _generate_structured(at, "팀원:\na\nb\nc\nd\n")
-
-    assert at.session_state["model_route"] == "gpt"
-    assert at.session_state["awaiting_approval"] is False
-    assert any("순차 재시도가 모두 실패했습니다" in error.value for error in at.error)
 
 
 def test_apptest_main_does_not_reinject_github_token(fake_llm):
@@ -271,17 +200,15 @@ def test_confirm_after_revision_and_cache_clear_uses_last_displayed_result(fake_
     import random
 
     monkeypatch.setattr(random, 'choice', lambda results: next(
-        r for r in results if set(r.team_a) == {'a', 'b'}
+        (r for r in results if set(r.team_a) == {'a', 'b'}), results[0]
     ))
-    fake_llm.team_responses = [
-        TeamSchema(team_a=['a', 'c'], team_b=['b', 'd'], score_diff=0, reason='revised')
-    ]
+    fake_llm.responses = [RequestConstraints(must_link=[['a', 'c']])]
     at = _app()
     _generate(at, 'a b c d')
     assert set(at.session_state['displayed_values']['team_a']) == {'a', 'b'}
     at.chat_input[0].set_value('a와 c를 같은 팀으로').run()
     last_values = dict(at.session_state['displayed_values'])
-    assert last_values['team_a'] == ['a', 'c']
+    assert set(last_values['team_a']) in ({'a', 'c'}, {'b', 'd'})
     st.cache_resource.clear()
 
     def forbidden(*args, **kwargs):
@@ -292,8 +219,10 @@ def test_confirm_after_revision_and_cache_clear_uses_last_displayed_result(fake_
     at.button[1].click().run()
     assert not at.exception
     assert at.session_state['awaiting_approval'] is False
-    assert at.chat_message[-1].markdown[0].value == '🔵 블루팀\n\n- a\n- c\n\n🟡 골드팀\n\n- b\n- d'
-    assert at.code[0].value == '🔵 블루팀\na\nc\n\n🟡 골드팀\nb\nd'
+    final = at.chat_message[-1].markdown[0].value
+    first, second = last_values['team_a']
+    assert final.startswith(f'🔵 블루팀\n\n- {first}\n- {second}\n\n🟡 골드팀')
+    assert at.code[0].value.startswith(f'🔵 블루팀\n{first}\n{second}\n\n🟡 골드팀')
 
 
 def test_chat_input_is_present_disabled_before_generation_and_after_confirm(fake_llm):
@@ -326,20 +255,15 @@ def test_feedback_is_rendered_and_confirm_is_absent_while_model_runs(fake_llm, m
 
     monkeypatch.setattr(st, 'markdown', markdown)
     monkeypatch.setattr(st, 'button', button)
-    original = fake_llm.with_structured_output
+    invoke = fake_llm.invoke
 
-    def structured(schema):
-        bound = original(schema)
-        invoke = bound.invoke
-        def observe(prompt):
-            assert '다시 섞어줘' in rendered
-            assert '이대로 확정' not in buttons
-            return invoke(prompt)
-        bound.invoke = observe
-        return bound
+    def observe(prompt):
+        assert '다시 섞어줘' in rendered
+        assert '이대로 확정' not in buttons
+        return invoke(prompt)
 
     # 캐시를 비워 관측 모델을 바인딩한다. 기존 체크포인트 복구도 함께 거친다.
-    monkeypatch.setattr(fake_llm, 'with_structured_output', structured)
+    monkeypatch.setattr(fake_llm, 'invoke', observe)
     st.cache_resource.clear()
     at.chat_input[0].set_value('다시 섞어줘').run()
     assert not at.error
@@ -373,22 +297,22 @@ def test_revision_retry_keeps_displayed_snapshot_and_blocks_new_feedback(fake_ll
     _generate(at, 'a b')
     saved = dict(at.session_state['displayed_values'])
     # 기존 그래프에 바인딩된 응답 목록을 비워 LLM invoke에서 실패하게 한다.
-    fake_llm.team_responses.clear()
+    fake_llm.responses.clear()
     at.chat_input[0].set_value('같은 요청 재시도').run()
     assert at.error
     assert at.expander[0].proto.expanded
     assert at.session_state['displayed_values'] == saved
     assert at.chat_input[0].disabled
     assert at.exception  # 상세 오류는 접힌 expander 안에 남는다.
-    count = len(fake_llm.team_prompts)
+    count = len(fake_llm.prompts)
     at.chat_input[0].set_value('새 피드백 차단').run()
-    assert len(fake_llm.team_prompts) == count
-    fake_llm.team_responses.append(TeamSchema(team_a=['a'], team_b=['b'],score_diff=0,reason='retry'))
+    assert len(fake_llm.prompts) == count
+    fake_llm.responses.append(RequestConstraints(reshuffle=True))
     next(b for b in at.button if b.label == '다시 시도').click().run()
     assert not at.error
     assert not at.exception
     assert at.session_state['awaiting_approval']
-    assert '같은 요청 재시도' in fake_llm.team_prompts[-1][-1].content
+    assert '같은 요청 재시도' in fake_llm.prompts[-1][-1].content
     assert sum(m['content'] == '같은 요청 재시도' for m in at.session_state['messages']) == 1
 
 
@@ -399,6 +323,21 @@ def test_terminal_generation_failure_can_retry_and_keeps_input_open(monkeypatch)
     assert at.expander[0].proto.expanded
     assert not at.expander[-1].proto.expanded
     failed_routes.clear()
+    next(b for b in at.button if b.label == '다시 시도').click().run()
+    assert not at.error
+    assert at.session_state['awaiting_approval']
+
+
+def test_terminal_generation_failure_can_retry_and_keeps_input_open(fake_llm, monkeypatch):
+    def broken():
+        raise RuntimeError("점수 저장소 오류")
+
+    monkeypatch.setattr(score_fetch_mod, "load_scores", broken)
+    at = _app()
+    _generate(at, 'a b')
+    assert at.error
+    assert at.expander[0].proto.expanded
+    monkeypatch.setattr(score_fetch_mod, "load_scores", lambda: {})
     next(b for b in at.button if b.label == '다시 시도').click().run()
     assert not at.error
     assert at.session_state['awaiting_approval']
@@ -424,13 +363,13 @@ def test_new_feedback_outside_approval_requires_regeneration_without_retry(fake_
         return original_get_state(self, *args, **kwargs)._replace(next=('team_generator',))
 
     monkeypatch.setattr(CompiledStateGraph, 'get_state', no_approval)
-    count = len(fake_llm.team_prompts)
+    count = len(fake_llm.prompts)
     at.chat_input[0].set_value('새 요청').run()
     assert any('다시 생성' in w.value for w in at.warning)
     assert not any(b.label == '다시 시도' for b in at.button)
     assert at.chat_input[0].disabled
     assert at.session_state['displayed_values'] == saved
-    assert len(fake_llm.team_prompts) == count
+    assert len(fake_llm.prompts) == count
 
 
 def test_navigation_names_pages_without_rerunning_the_entrypoint(fake_llm, monkeypatch):
