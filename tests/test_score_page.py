@@ -5,6 +5,7 @@ from streamlit.testing.v1 import AppTest
 from app.utils import load_scores as ls
 
 PAGE = "app/pages/2_점수_관리.py"
+NEW = {"이름": "신규", "점수": 3, "활동량": 2, "팀워크": 2}
 
 
 def _seed(tmp_path, monkeypatch, scores):
@@ -72,7 +73,7 @@ def test_revert_clears_pending(tmp_path, monkeypatch):
     at = _run(tmp_path, monkeypatch, {"김동영": 7})
     at.text_input[0].set_value("신규").run()
     _button(at, "추가").click().run()
-    assert at.session_state["pending_adds"] == [{"이름": "신규", "점수": 3}]
+    assert at.session_state["pending_adds"] == [NEW]
 
     _button(at, "되돌리기").click().run()
     assert at.session_state["pending_adds"] == []
@@ -87,7 +88,7 @@ def test_save_failure_preserves_pending(tmp_path, monkeypatch):
     at = _run(tmp_path, monkeypatch, {"김동영": 7})
     at.text_input[0].set_value("신규").run()
     _button(at, "추가").click().run()
-    assert at.session_state["pending_adds"] == [{"이름": "신규", "점수": 3}]
+    assert at.session_state["pending_adds"] == [NEW]
 
     def _boom(*args, **kwargs):
         raise RuntimeError("network down")
@@ -100,7 +101,7 @@ def test_save_failure_preserves_pending(tmp_path, monkeypatch):
 
     assert any("저장 중 오류" in e.value for e in at.error)
     # 실패 시 rerun/정리 없이 편집이 보존되어야 한다.
-    assert at.session_state["pending_adds"] == [{"이름": "신규", "점수": 3}]
+    assert at.session_state["pending_adds"] == [NEW]
 
 
 def test_settings_save_persists(tmp_path, monkeypatch):
@@ -151,3 +152,21 @@ def test_number_inputs_reflect_stored_settings(tmp_path, monkeypatch):
 
     assert _num(at, "default_score_input").value == 3
     assert _num(at, "max_score_input").value == 5
+
+
+def test_new_player_traits_are_saved_and_table_shows_stored_values(tmp_path, monkeypatch):
+    path = _seed(tmp_path, monkeypatch, {"김동영": 7})
+    at = AppTest.from_file(PAGE)
+    at.session_state["authenticated"] = True
+    at.run()
+
+    at.text_input[0].set_value("신규")
+    next(n for n in at.number_input if n.label == "활동량").set_value(3)
+    next(n for n in at.number_input if n.label == "팀워크").set_value(1)
+    _button(at, "추가").click().run()
+    _button(at, "저장").click().run()
+
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["activity"] == {"신규": 3}
+    assert saved["teamwork"] == {"신규": 1}
+    assert _button(at, "저장").disabled

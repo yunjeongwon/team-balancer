@@ -31,3 +31,17 @@ def compute_score_delta(
         elif current[name] != score:
             edits[name] = score
     return adds, edits, deletes
+
+
+def compute_trait_delta(
+    current: dict[str, int], rows: list[dict], column: str, default: int
+) -> dict[str, int]:
+    """지표 열에서 바뀐 값만 돌려준다. 안 매긴 사람의 현재 값은 default 로 본다."""
+    changes = {}
+    for r in rows:
+        if r["삭제"] or _is_blank_score(r[column]):
+            continue
+        value = int(r[column])
+        if current.get(r["이름"], default) != value:
+            changes[r["이름"]] = value
+    return changes

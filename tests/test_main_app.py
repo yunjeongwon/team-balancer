@@ -387,3 +387,12 @@ def test_navigation_names_pages_without_rerunning_the_entrypoint(fake_llm, monke
     assert not at.exception
     assert len(at.text_area) == 1
     assert [button.label for button in at.button] == ["팀 생성"]
+
+
+def test_team_totals_of_traits_are_shown_but_not_copied(fake_llm):
+    at = _app()
+    _generate(at, "a b")
+
+    assert "활동량 2 · 팀워크 2" in at.chat_message[-1].markdown[0].value
+    at.button[1].click().run()
+    assert "활동량" not in at.code[0].value

@@ -21,6 +21,7 @@ def team_generator_node(state: TeamState, structured_llm) -> TeamState:
             member_scores=state["member_scores"],
             must_link_groups=state["must_link_groups"],
             cannot_link_groups=state["cannot_link_groups"],
+            member_traits=state.get("member_traits"),
         )
     except ValueError as error:
         raise ValidationError(str(error)) from error
@@ -75,9 +76,14 @@ def _revise(state: TeamState, structured_llm) -> TeamState:
             cannot_link_groups=state["cannot_link_groups"] + cannot,
             previous_team_a=state["team_a"],
             reshuffle=request.reshuffle,
+            member_traits=state.get("member_traits"),
         )
     except ValueError as error:
         return _keep(notices + [f"요청대로는 팀을 만들 수 없습니다. {error}"])
+
+    previous = set(state["team_a"])
+    if request.reshuffle and previous in (set(result.team_a), set(result.team_b)):
+        notices.append("이 조건에서 가장 균형 잡힌 조합은 하나뿐이라 팀이 같습니다.")
 
     logger.info("팀 생성 완료")
     return {

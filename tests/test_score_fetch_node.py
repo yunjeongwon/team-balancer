@@ -43,3 +43,18 @@ def test_odd_roster_displayed_totals_differ_by_at_most_one(
     assert abs(displayed_a - displayed_b) <= 1
     assert member_scores[PLACEHOLDER_MEMBER] == 0
     assert fetched["member_score_sources"][PLACEHOLDER_MEMBER] == "default"
+
+
+def test_traits_default_to_middle_and_vacancy_is_zero(monkeypatch):
+    from app.constants import PLACEHOLDER_MEMBER
+    from app.graph.nodes import score_fetch_node as node
+
+    monkeypatch.setattr(node, "load_scores", lambda: {})
+    monkeypatch.setattr(node, "load_traits", lambda: {"activity": {"a": 3}, "teamwork": {}})
+
+    traits = node.score_fetch_node(
+        {"members": ["a", "b", PLACEHOLDER_MEMBER], "default_score": 3}
+    )["member_traits"]
+
+    assert traits["activity"] == {"a": 3, "b": 2, PLACEHOLDER_MEMBER: 0}
+    assert traits["teamwork"] == {"a": 2, "b": 2, PLACEHOLDER_MEMBER: 0}

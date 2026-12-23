@@ -6,7 +6,7 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
-from app.constants import DEFAULT_SCORE, MAX_SCORE
+from app.constants import DEFAULT_SCORE, MAX_SCORE, TRAITS
 
 load_dotenv()
 
@@ -126,6 +126,12 @@ def load_scores() -> dict[str, int]:
     return _load_full().get("scores", {})
 
 
+def load_traits() -> dict[str, dict[str, int]]:
+    """{"activity": {이름: 값}, "teamwork": {...}}. 아직 안 매긴 사람은 빠져 있다."""
+    data = _load_full()
+    return {trait: data.get(trait, {}) for trait in TRAITS}
+
+
 def load_settings() -> dict:
     """{"default_score": int, "max_score": int} 반환. 파일/키 부재 시 상수 폴백."""
     try:
@@ -167,22 +173,32 @@ def _apply_delta(
             scores.pop(name, None)
 
 
+def _apply_player_delta(data, updates, deletes, trait_updates) -> None:
+    _apply_delta(data.setdefault("scores", {}), updates, deletes)
+    for trait in TRAITS:
+        changes = (trait_updates or {}).get(trait)
+        if changes or trait in data:
+            # 삭제한 선수의 지표도 함께 지운다.
+            _apply_delta(data.setdefault(trait, {}), changes, deletes)
+
+
 def save_scores(
     updates: dict[str, int] | None = None,
     deletes: set[str] | None = None,
+    trait_updates: dict[str, dict[str, int]] | None = None,
 ) -> None:
-    """파일 전체를 (재)읽어 scores 에만 델타를 적용하고 전체를 저장한다.
+    """파일 전체를 (재)읽어 scores 와 지표에 델타를 적용하고 전체를 저장한다.
     settings 등 형제 키는 그대로 보존된다. GitHub 백엔드에선 읽어온 sha 를 재사용한다."""
     if _get_token():
         data, sha = _load_github_with_sha()
-        _apply_delta(data.setdefault("scores", {}), updates, deletes)
+        _apply_player_delta(data, updates, deletes, trait_updates)
         _save_github(data, sha=sha)
     else:
         try:
             data = _load_local()
         except FileNotFoundError:
             data = {}
-        _apply_delta(data.setdefault("scores", {}), updates, deletes)
+        _apply_player_delta(data, updates, deletes, trait_updates)
         _save_local(data)
 
 

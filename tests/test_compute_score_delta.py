@@ -84,3 +84,16 @@ def test_none_score_is_treated_as_blank():
     rows = [_row("김", None)]
     adds, edits, deletes = compute_score_delta(current, rows)
     assert (adds, edits, deletes) == ({}, {}, set())
+
+
+def test_trait_delta_ignores_default_blank_and_deleted_rows():
+    from app.utils.compute_score_delta import compute_trait_delta
+
+    rows = [
+        {"이름": "a", "활동량": 2, "삭제": False},
+        {"이름": "b", "활동량": 3, "삭제": False},
+        {"이름": "c", "활동량": None, "삭제": False},
+        {"이름": "d", "활동량": 1, "삭제": True},
+    ]
+
+    assert compute_trait_delta({}, rows, "활동량", 2) == {"b": 3}

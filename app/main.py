@@ -10,7 +10,7 @@ from langgraph.types import Command
 import streamlit as st
 from dotenv import load_dotenv
 from app.auth import require_auth
-from app.constants import PLACEHOLDER_MEMBER
+from app.constants import PLACEHOLDER_MEMBER, TRAITS
 from app.exceptions.validation import ValidationError
 from app.graph.builder import graph_builder
 from app.logging_config import configure_run_logging
@@ -110,6 +110,8 @@ def build_team_message(values: dict, include_scores: bool = True) -> str:
         )
         team_a_title = f"🔵 블루팀 (총점: {compute_team_score_sum(team_a_members, member_scores)})"
         team_b_title = f"🟡 골드팀 (총점: {compute_team_score_sum(team_b_members, member_scores)})"
+        team_a = _format_trait_totals(values, team_a_members) + team_a
+        team_b = _format_trait_totals(values, team_b_members) + team_b
     else:
         team_a = "\n".join(f"- {member}" for member in team_a_members)
         team_b = "\n".join(f"- {member}" for member in team_b_members)
@@ -122,6 +124,14 @@ def build_team_message(values: dict, include_scores: bool = True) -> str:
         message += f"\n\n⚠️ {values['notice']}"
 
     return message
+
+
+def _format_trait_totals(values: dict, team: list[str]) -> str:
+    totals = " · ".join(
+        f"{TRAITS[trait]} {compute_team_score_sum(team, member_values)}"
+        for trait, member_values in values.get("member_traits", {}).items()
+    )
+    return f"{totals}\n\n" if totals else ""
 
 
 def _format_member_with_score(

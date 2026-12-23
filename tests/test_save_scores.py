@@ -53,3 +53,20 @@ def test_save_delete_removes_only_targeted(tmp_path, monkeypatch):
     ls.save_scores(deletes={"이"})
 
     assert ls.load_scores() == {"김": 5, "박": 1}
+
+
+def test_traits_are_saved_loaded_and_deleted_with_the_player(tmp_path, monkeypatch):
+    import json
+
+    from app.utils import load_scores as ls
+
+    path = tmp_path / "traits.json"
+    path.write_text(json.dumps({"scores": {"a": 3, "b": 4}}), encoding="utf-8")
+    monkeypatch.setattr(ls, "_scores_path", lambda: path)
+
+    ls.save_scores(trait_updates={"activity": {"a": 3}, "teamwork": {}})
+    assert ls.load_traits() == {"activity": {"a": 3}, "teamwork": {}}
+    ls.save_scores(deletes={"a"})
+
+    assert ls.load_traits() == {"activity": {}, "teamwork": {}}
+    assert ls.load_scores() == {"b": 4}

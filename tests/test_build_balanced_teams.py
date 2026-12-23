@@ -313,3 +313,30 @@ def test_success_does_not_enumerate_again_to_diagnose_failures(monkeypatch):
     result = build_balanced_teams(list("abcd"), dict.fromkeys("abcd", 3), [], [])
     assert result.score_diff == 0
     assert len(validations) == 6
+
+
+def test_traits_are_balanced_among_equal_score_teams():
+    members = list("abcdefgh")
+    scores = {m: 4 for m in members}
+    traits = {
+        "activity": {m: 3 if m in "abcd" else 1 for m in members},
+        "teamwork": {m: 3 if m in "abef" else 1 for m in members},
+    }
+
+    for _ in range(30):
+        result = build_balanced_teams(members, scores, [], [], member_traits=traits)
+        for values in traits.values():
+            assert sum(values[m] for m in result.team_a) == sum(
+                values[m] for m in result.team_b
+            )
+
+
+def test_traits_never_override_the_score_rules():
+    members = list("abcd")
+    scores = {"a": 7, "b": 7, "c": 1, "d": 1}
+    traits = {"activity": {"a": 3, "c": 3, "b": 1, "d": 1}}
+
+    result = build_balanced_teams(members, scores, [], [], member_traits=traits)
+
+    assert result.score_diff == 0
+    assert ("a" in result.team_a) != ("b" in result.team_a)

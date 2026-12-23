@@ -9,8 +9,15 @@ import pandas as pd
 import streamlit as st
 
 from app.auth import require_auth
-from app.utils.compute_score_delta import compute_score_delta
-from app.utils.load_scores import load_scores, load_settings, save_scores, save_settings
+from app.constants import DEFAULT_TRAIT, MAX_TRAIT, TRAITS
+from app.utils.compute_score_delta import compute_score_delta, compute_trait_delta
+from app.utils.load_scores import (
+    load_scores,
+    load_settings,
+    load_traits,
+    save_scores,
+    save_settings,
+)
 
 st.set_page_config(page_title="풋살 팀 편성", page_icon="⚽")
 require_auth()
@@ -23,6 +30,10 @@ st.title("점수 관리")
 st.caption(
     f"선수 이름과 실력 점수(1~{max_score})를 관리합니다. 점수 셀을 눌러 수정하고, 삭제할 선수는 "
     "삭제 열을 체크한 뒤 저장하세요. 표 헤더(이름/점수)를 클릭하면 정렬됩니다."
+)
+st.caption(
+    "활동량: 1 적음 · 2 보통 · 3 많음  |  팀워크: 1 돌파 위주 · 2 섞음 · 3 패스 위주. "
+    "안 매긴 사람은 2입니다."
 )
 
 # 직전 저장 결과 메시지. st.rerun() 직전의 st.success/toast 는 rerun 에 의해
@@ -44,6 +55,7 @@ def _current_scores() -> dict[str, int]:
 
 
 scores = _current_scores()
+traits = load_traits()
 
 # --- 추가: 접이식 폼 (배치에 참여, 즉시 저장 안 함) ---
 with st.expander("선수 추가"):
@@ -52,6 +64,12 @@ with st.expander("선수 추가"):
         new_score = st.number_input(
             "점수", min_value=1, max_value=max_score, value=default_score, step=1
         )
+        new_traits = {
+            label: st.number_input(
+                label, min_value=1, max_value=MAX_TRAIT, value=DEFAULT_TRAIT, step=1
+            )
+            for label in TRAITS.values()
+        }
         add_submitted = st.form_submit_button("추가")
 
     if add_submitted:
@@ -65,20 +83,30 @@ with st.expander("선수 추가"):
             st.error("이미 추가 대기 중인 이름입니다.")
         else:
             st.session_state.pending_adds.append(
-                {"이름": name, "점수": int(new_score)}
+                {
+                    "이름": name,
+                    "점수": int(new_score),
+                    **{label: int(v) for label, v in new_traits.items()},
+                }
             )
             st.rerun()
 
 # --- 편집 표: 기존 선수(이름순) + 추가 대기 행(끝에 append) ---
 table_rows = [
-    {"이름": name, "점수": score, "삭제": False}
+    {
+        "이름": name,
+        "점수": score,
+        **{label: traits[t].get(name, DEFAULT_TRAIT) for t, label in TRAITS.items()},
+        "삭제": False,
+    }
     for name, score in sorted(scores.items())
 ]
 table_rows += [
-    {"이름": a["이름"], "점수": a["점수"], "삭제": False}
+    {**a, "삭제": False}
     for a in st.session_state.pending_adds
 ]
-df = pd.DataFrame(table_rows, columns=["이름", "점수", "삭제"])
+columns = ["이름", "점수", *TRAITS.values(), "삭제"]
+df = pd.DataFrame(table_rows, columns=columns)
 
 edited = st.data_editor(
     df,
@@ -91,15 +119,27 @@ edited = st.data_editor(
         "점수": st.column_config.NumberColumn(
             "점수", min_value=1, max_value=max_score, step=1, format="%d", required=True
         ),
+        **{
+            label: st.column_config.NumberColumn(
+                label, min_value=1, max_value=MAX_TRAIT, step=1, format="%d", required=True
+            )
+            for label in TRAITS.values()
+        },
         "삭제": st.column_config.CheckboxColumn("삭제"),
     },
-    column_order=["이름", "점수", "삭제"],
+    column_order=columns,
 )
 
-adds, edits, deletes = compute_score_delta(scores, edited.to_dict("records"))
-has_changes = bool(adds or edits or deletes)
+rows = edited.to_dict("records")
+adds, edits, deletes = compute_score_delta(scores, rows)
+trait_updates = {
+    t: compute_trait_delta(traits[t], rows, label, DEFAULT_TRAIT)
+    for t, label in TRAITS.items()
+}
+edited_names = set(edits).union(*trait_updates.values()) - set(adds)
+has_changes = bool(adds or edited_names or deletes)
 
-st.caption(f"추가 {len(adds)} · 수정 {len(edits)} · 삭제 {len(deletes)}")
+st.caption(f"추가 {len(adds)} · 수정 {len(edited_names)} · 삭제 {len(deletes)}")
 
 save_col, revert_col = st.columns(2)
 save_clicked = save_col.button(
@@ -115,7 +155,9 @@ if revert_clicked:
 if save_clicked:
     try:
         with st.spinner("저장 중..."):
-            save_scores(updates={**adds, **edits}, deletes=deletes)
+            save_scores(
+                updates={**adds, **edits}, deletes=deletes, trait_updates=trait_updates
+            )
     except Exception as e:
         # 실패 시 rerun 하지 않아 표의 편집을 보존한다.
         st.error(f"저장 중 오류가 발생했습니다: {e}")
@@ -123,7 +165,7 @@ if save_clicked:
         st.session_state.pop("score_editor", None)
         st.session_state.pending_adds = []
         st.session_state.score_action_msg = (
-            f"저장되었습니다. (추가 {len(adds)} · 수정 {len(edits)} · 삭제 {len(deletes)})"
+            f"저장되었습니다. (추가 {len(adds)} · 수정 {len(edited_names)} · 삭제 {len(deletes)})"
         )
         st.rerun()
 

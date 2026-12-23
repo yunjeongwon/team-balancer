@@ -24,6 +24,7 @@ def build_balanced_teams(
     cannot_link_groups: list[list[str]],
     previous_team_a: list[str] | None = None,
     reshuffle: bool = False,
+    member_traits: dict[str, dict[str, int]] | None = None,
 ) -> BalancedTeamResult:
     """previous_team_a 를 주면 동점 후보 중 이전과 가장 비슷한 팀을 고른다.
     reshuffle 이면 반대로 이전과 같은 조합을 피한다."""
@@ -52,7 +53,16 @@ def build_balanced_teams(
         if score_diff > 1 or _high_score_count_diff(team_a, team_b, member_scores) > 1:
             continue
         score_balance_key = _score_distribution_key(team_a, team_b, member_scores)
-        sort_key = (score_diff, score_balance_key)
+        # 점수 조건이 먼저이고, 활동량·팀워크는 남은 동점 안에서만 고른다.
+        trait_diffs = [
+            abs(
+                compute_team_score_sum(team_a, values)
+                - compute_team_score_sum(team_b, values)
+            )
+            for values in (member_traits or {}).values()
+        ]
+        trait_key = (max(trait_diffs, default=0), sum(trait_diffs))
+        sort_key = (score_diff, score_balance_key, trait_key)
 
         if best_sort_key is None or sort_key < best_sort_key:
             best_sort_key = sort_key
