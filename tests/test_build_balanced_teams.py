@@ -246,25 +246,25 @@ def test_distribution_counts_every_score_at_or_above_each_threshold():
     ),
     pytest.param(
         {"a": 7, "b": 1, "c": 1, "d": 1}, [], [],
-        "총점차 1 이하가 불가능합니다 (가능한 최소 총점차 6점)",
+        "총점차 2 이하가 불가능합니다 (가능한 최소 총점차 6점)",
         "명단의 점수 구성 때문 — 묶음·분리로는 고칠 수 없습니다",
         id="score-composition",
     ),
     pytest.param(
         {"a": 7, "b": 1, "c": 1, "d": 1}, [["b", "c"]], [],
-        "총점차 1 이하가 불가능합니다 (가능한 최소 총점차 6점)",
+        "총점차 2 이하가 불가능합니다 (가능한 최소 총점차 6점)",
         "명단의 점수 구성 때문 — 묶음·분리로는 고칠 수 없습니다",
         id="score-composition-even-with-groups",
     ),
     pytest.param(
         {"a": 5, "b": 5, "c": 3, "d": 3}, [["a", "b"]], [],
-        "총점차 1 이하가 불가능합니다 (가능한 최소 총점차 4점)",
+        "총점차 2 이하가 불가능합니다 (가능한 최소 총점차 4점)",
         "묶음·분리 때문 — 묶음·분리 입력을 수정해주세요",
         id="score-must-link",
     ),
     pytest.param(
         {"a": 5, "b": 5, "c": 3, "d": 3}, [], [["a", "c"], ["a", "d"]],
-        "총점차 1 이하가 불가능합니다 (가능한 최소 총점차 4점)",
+        "총점차 2 이하가 불가능합니다 (가능한 최소 총점차 4점)",
         "묶음·분리 때문 — 묶음·분리 입력을 수정해주세요",
         id="score-cannot-link",
     ),
@@ -276,16 +276,9 @@ def test_distribution_counts_every_score_at_or_above_each_threshold():
         id="high-tier-must-link",
     ),
     pytest.param(
-        {**{f"m{i}": s for i, s in enumerate([4,4,5,5,5,5,5,5,6,6,6])}, PLACEHOLDER_MEMBER: 0},
-        [], [],
-        "총점차 ≤1 이면 6점 이상 차 최소 3명 · 6점 이상 ≤1 이면 총점차 최소 2점",
-        "명단의 점수 구성 때문 — 묶음·분리로는 고칠 수 없습니다",
-        id="joint-real-shared-234",
-    ),
-    pytest.param(
         {"a": 7, "b": 7, "c": 1, "d": 1, "e": 4, "f": 4, "g": 4, "h": 4},
         [["a", "c", "d"]], [],
-        "총점차 ≤1 이면 6점 이상 차 최소 2명 · 6점 이상 ≤1 이면 총점차 최소 6점",
+        "총점차 ≤2 이면 6점 이상 차 최소 2명 · 6점 이상 ≤1 이면 총점차 최소 6점",
         "묶음·분리 때문 — 묶음·분리 입력을 수정해주세요",
         id="joint-must-link",
     ),
@@ -340,3 +333,26 @@ def test_traits_never_override_the_score_rules():
 
     assert result.score_diff == 0
     assert ("a" in result.team_a) != ("b" in result.team_a)
+
+
+def test_trait_balance_comes_before_a_smaller_score_gap():
+    # 점수차 0 으로 나누면 활동량이 벌어지고, 점수차 2 를 허용하면 0 이 된다.
+    members = list("abcd")
+    scores = {"a": 5, "b": 4, "c": 4, "d": 3}
+    traits = {"activity": {"a": 3, "d": 3, "b": 1, "c": 1}}
+
+    result = build_balanced_teams(members, scores, [], [], member_traits=traits)
+
+    assert result.score_diff == 2
+    assert sum(traits["activity"][m] for m in result.team_a) == 4
+    assert sum(traits["activity"][m] for m in result.team_b) == 4
+
+
+def test_score_gap_stays_minimal_when_traits_do_not_differ():
+    members = list("abcd")
+    scores = {"a": 5, "b": 4, "c": 4, "d": 3}
+    traits = {"activity": dict.fromkeys(members, 2)}
+
+    for _ in range(20):
+        result = build_balanced_teams(members, scores, [], [], member_traits=traits)
+        assert result.score_diff == 0

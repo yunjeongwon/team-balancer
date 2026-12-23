@@ -7,6 +7,8 @@ from app.utils.validate_team_result import validate_team_result
 
 # D-1의 6·7점 고득점층은 인원 차이를 최대 1명으로 고정한다.
 HIGH_SCORE_THRESHOLD = 6
+# 활동량·팀워크를 맞추기 위해 허용하는 팀 총점 차.
+MAX_SCORE_DIFF = 2
 
 
 @dataclass(frozen=True)
@@ -50,10 +52,10 @@ def build_balanced_teams(
         team_a_score_sum = compute_team_score_sum(team_a, member_scores)
         team_b_score_sum = compute_team_score_sum(team_b, member_scores)
         score_diff = abs(team_a_score_sum - team_b_score_sum)
-        if score_diff > 1 or _high_score_count_diff(team_a, team_b, member_scores) > 1:
+        if score_diff > MAX_SCORE_DIFF or _high_score_count_diff(team_a, team_b, member_scores) > 1:
             continue
         score_balance_key = _score_distribution_key(team_a, team_b, member_scores)
-        # 점수 조건이 먼저이고, 활동량·팀워크는 남은 동점 안에서만 고른다.
+        # 점수는 허용 범위 안이면 되고, 그 안에서 활동량·팀워크 균형을 가장 먼저 본다.
         trait_diffs = [
             abs(
                 compute_team_score_sum(team_a, values)
@@ -62,7 +64,7 @@ def build_balanced_teams(
             for values in (member_traits or {}).values()
         ]
         trait_key = (max(trait_diffs, default=0), sum(trait_diffs))
-        sort_key = (score_diff, score_balance_key, trait_key)
+        sort_key = (trait_key, score_diff, score_balance_key)
 
         if best_sort_key is None or sort_key < best_sort_key:
             best_sort_key = sort_key
@@ -135,7 +137,7 @@ def _explain_no_valid_teams(
             - compute_team_score_sum(team_b, member_scores)
         )
         high_diff = _high_score_count_diff(team_a, team_b, member_scores)
-        if score_diff <= 1 and high_diff <= 1:
+        if score_diff <= MAX_SCORE_DIFF and high_diff <= 1:
             possible_without_groups = True
         if validate_team_result(
             members, team_a, team_b, must_link_groups, cannot_link_groups
@@ -143,7 +145,7 @@ def _explain_no_valid_teams(
             continue
         min_score_diff = min(min_score_diff, score_diff)
         min_high_diff = min(min_high_diff, high_diff)
-        if score_diff <= 1:
+        if score_diff <= MAX_SCORE_DIFF:
             min_high_when_score_balanced = min(min_high_when_score_balanced, high_diff)
         if high_diff <= 1:
             min_score_when_high_balanced = min(min_score_when_high_balanced, score_diff)
@@ -156,14 +158,14 @@ def _explain_no_valid_teams(
         )
 
     reasons = []
-    if min_score_diff > 1:
-        reasons.append(f"총점차 1 이하가 불가능합니다 (가능한 최소 총점차 {min_score_diff}점)")
+    if min_score_diff > MAX_SCORE_DIFF:
+        reasons.append(f"총점차 {MAX_SCORE_DIFF} 이하가 불가능합니다 (가능한 최소 총점차 {min_score_diff}점)")
     if min_high_diff > 1:
         reasons.append(f"6점 이상 인원차 1 이하가 불가능합니다 (가능한 최소 인원차 {min_high_diff}명)")
     if not reasons:
         reasons.append(
             "총점차와 고득점 균형을 각각 맞출 수 있지만 동시에 만족할 수 없습니다: "
-            f"총점차 ≤1 이면 6점 이상 차 최소 {min_high_when_score_balanced}명 · "
+            f"총점차 ≤{MAX_SCORE_DIFF} 이면 6점 이상 차 최소 {min_high_when_score_balanced}명 · "
             f"6점 이상 ≤1 이면 총점차 최소 {min_score_when_high_balanced}점"
         )
     reasons.append(
